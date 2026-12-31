@@ -9,7 +9,7 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bad+Script&family=Cormorant+Garamond:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -60,6 +60,7 @@
         <div class="pin-meta">
           <span class="mono-tag" id="pin-date-tag">31 · 12 · 2026</span>
           <span class="hairline-rule" aria-hidden="true"></span>
+          <span class="mono-tag pin-countdown" id="pin-countdown" aria-live="off"></span>
         </div>
 
         <h1 class="display-title pin-title" id="pin-heading">Это письмо закрыто кодом</h1>
@@ -202,8 +203,43 @@
         </article>
 
         <div class="letter-actions">
-          <button id="btn-to-galaxy" class="btn-primary" type="button">
-            <span id="letter-action-label">Открыть ответ</span>
+          <button id="btn-to-constellation" class="btn-primary" type="button">
+            <span id="letter-action-label">Зажечь звёзды 2027</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14" />
+              <path d="M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- СЦЕНА 4.5: СОЗВЕЗДИЕ 2027 (ИНТЕРАКТИВНЫЕ ЗВЁЗДЫ ПОЖЕЛАНИЙ) -->
+    <section id="stage-constellation" class="stage" aria-hidden="true" aria-labelledby="constellation-title">
+      <div class="constellation-shell">
+        <header class="constellation-head">
+          <div class="constellation-meta">
+            <span class="mono-tag" id="constellation-counter">0 / 4</span>
+            <span class="hairline-rule" aria-hidden="true"></span>
+            <span class="mono-tag">2027</span>
+          </div>
+          <h2 class="display-title constellation-title" id="constellation-title">Созвездие 2027</h2>
+          <p class="constellation-subtitle" id="constellation-subtitle">Нажми на каждую звезду, чтобы зажечь пожелание на новый год</p>
+        </header>
+
+        <div class="constellation-sky" id="constellation-sky" role="region" aria-label="Интерактивное созвездие 2027">
+          <svg class="constellation-lines" id="constellation-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="constellation-nodes" id="constellation-nodes"></div>
+        </div>
+
+        <div class="constellation-note" id="constellation-note" aria-live="polite">
+          <p class="constellation-note-title" id="constellation-note-title">Коснись любой звезды на карте</p>
+          <p class="constellation-note-body" id="constellation-note-body">А нажатие в пустое небо запускает падающую звезду</p>
+        </div>
+
+        <div class="constellation-actions">
+          <button id="btn-to-galaxy" class="btn-secondary btn-primary--wide" type="button">
+            <span id="constellation-cta-label">Перейти к галактике</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M5 12h14" />
               <path d="M13 6l6 6-6 6" />

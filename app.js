@@ -7,7 +7,7 @@
   const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // Initialize deep sky background
-  new window.SkyField(document.getElementById("sky-canvas"));
+  const skyField = new window.SkyField(document.getElementById("sky-canvas"));
 
   // Stage elements
   const stages = {
@@ -15,6 +15,7 @@
     intro: document.getElementById("stage-intro"),
     envelope: document.getElementById("stage-envelope"),
     letter: document.getElementById("stage-letter"),
+    constellation: document.getElementById("stage-constellation"),
     galaxy: document.getElementById("stage-galaxy")
   };
 
@@ -34,6 +35,7 @@
 
   // PIN elements
   const pinDateTag = document.getElementById("pin-date-tag");
+  const pinCountdown = document.getElementById("pin-countdown");
   const pinHeading = document.getElementById("pin-heading");
   const pinHint = document.getElementById("pin-hint");
   const pinDotsWrap = document.getElementById("pin-dots");
@@ -58,7 +60,21 @@
   const letterSignature = document.getElementById("letter-signature");
   const letterActionLabel = document.getElementById("letter-action-label");
   const btnSkipTyping = document.getElementById("btn-skip-typing");
+  const btnToConstellation = document.getElementById("btn-to-constellation");
   const btnToGalaxy = document.getElementById("btn-to-galaxy");
+
+  // Constellation 2027 elements
+  const constellationCounter = document.getElementById("constellation-counter");
+  const constellationTitle = document.getElementById("constellation-title");
+  const constellationSubtitle = document.getElementById("constellation-subtitle");
+  const constellationSky = document.getElementById("constellation-sky");
+  const constellationLines = document.getElementById("constellation-lines");
+  const constellationNodes = document.getElementById("constellation-nodes");
+  const constellationNote = document.getElementById("constellation-note");
+  const constellationNoteTitle = document.getElementById("constellation-note-title");
+  const constellationNoteBody = document.getElementById("constellation-note-body");
+  const constellationCtaLabel = document.getElementById("constellation-cta-label");
+  const litStarIds = new Set();
 
   // Galaxy & Portrait elements
   const galaxyCanvas = document.getElementById("galaxy-canvas");
@@ -215,16 +231,155 @@
     postmarkTop.textContent = cfg.envelopePostmarkTop;
     postmarkBottom.textContent = cfg.envelopePostmarkBottom;
 
-    letterEyebrow.textContent = name ? `это тебе, ${name}` : cfg.letterEyebrow;
+    letterEyebrow.textContent = cfg.letterEyebrow || (name ? `это тебе, ${name}` : "лично для тебя");
     letterDate.textContent = cfg.dateStamp;
     letterTitle.textContent = cfg.letterTitle;
     letterSignature.textContent = cfg.letterSignature;
     letterActionLabel.textContent = cfg.letterActionLabel;
 
-    finaleTitle.textContent = name ? `${name}, ${cfg.finaleCaptionTitle.toLowerCase()}` : cfg.finaleCaptionTitle;
+    if (constellationTitle) constellationTitle.textContent = cfg.constellationTitle || "Созвездие 2027";
+    if (constellationSubtitle) constellationSubtitle.textContent = cfg.constellationSubtitle || "";
+    renderConstellation();
+
+    finaleTitle.textContent = cfg.finaleCaptionTitle || "Мен сені жақсы көремін";
     finaleSubtitle.textContent = cfg.finaleCaptionSubtitle;
 
     renderPhotoSwitcher();
+  }
+
+  /* ------------------------------------------------------------------------
+     Live New Year 2027 Countdown (quiet tabular-nums on PIN screen)
+     ------------------------------------------------------------------------ */
+  function updateCountdown() {
+    if (!pinCountdown || !cfg.countdownTargetISO) return;
+    const target = new Date(cfg.countdownTargetISO).getTime();
+    const diff = target - Date.now();
+    if (Number.isNaN(target)) return;
+    if (diff <= 0) {
+      pinCountdown.textContent = "2027 · С Новым годом";
+      return;
+    }
+    const totalSec = Math.floor(diff / 1000);
+    const days = Math.floor(totalSec / 86400);
+    const hrs = String(Math.floor((totalSec % 86400) / 3600)).padStart(2, "0");
+    const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+    const secs = String(totalSec % 60).padStart(2, "0");
+    pinCountdown.textContent = days > 0
+      ? `${days}д ${hrs}:${mins}:${secs} до 2027`
+      : `${hrs}:${mins}:${secs} до 2027`;
+  }
+  updateCountdown();
+  setInterval(updateCountdown, 1000);
+
+  /* ------------------------------------------------------------------------
+     STAGE 4.5: Interactive "Созвездие 2027" Wish Ritual
+     ------------------------------------------------------------------------ */
+  const starChimes = [523.25, 659.25, 783.99, 987.77]; // C5 -> E5 -> G5 -> B5
+
+  function renderConstellation() {
+    const stars = cfg.constellationStars || [];
+    if (!stars.length || !constellationNodes || !constellationLines) return;
+
+    constellationNodes.innerHTML = "";
+    constellationLines.innerHTML = "";
+
+    // Connect constellation sequence + subtle cross-chord
+    const edges = [];
+    for (let i = 0; i < stars.length - 1; i++) {
+      edges.push([stars[i], stars[i + 1]]);
+    }
+    if (stars.length >= 4) {
+      edges.push([stars[0], stars[2]]);
+      edges.push([stars[1], stars[3]]);
+    }
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    edges.forEach(([a, b]) => {
+      const line = document.createElementNS(svgNS, "line");
+      line.setAttribute("x1", String(a.x));
+      line.setAttribute("y1", String(a.y));
+      line.setAttribute("x2", String(b.x));
+      line.setAttribute("y2", String(b.y));
+      line.setAttribute("class", "constellation-edge");
+      line.dataset.from = a.id;
+      line.dataset.to = b.id;
+      constellationLines.appendChild(line);
+    });
+
+    stars.forEach((star, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "star-node" + (litStarIds.has(star.id) ? " is-lit" : "");
+      btn.style.left = `${star.x}%`;
+      btn.style.top = `${star.y}%`;
+      btn.dataset.starId = star.id;
+      btn.setAttribute("aria-pressed", String(litStarIds.has(star.id)));
+      btn.innerHTML = `
+        <span class="star-orb" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.5 L14.4 9.6 L21.5 12 L14.4 14.4 L12 21.5 L9.6 14.4 L2.5 12 L9.6 9.6 Z" />
+          </svg>
+        </span>
+        <span class="star-tag">${star.tag}</span>
+      `;
+
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const wasNew = !litStarIds.has(star.id);
+        litStarIds.add(star.id);
+        btn.classList.add("is-lit");
+        btn.setAttribute("aria-pressed", "true");
+
+        constellationNodes.querySelectorAll(".star-node").forEach((n) => {
+          n.classList.toggle("is-selected", n === btn);
+        });
+
+        audio.playClick(starChimes[(litStarIds.size - 1) % starChimes.length]);
+        const rect = btn.getBoundingClientRect();
+        skyField.spawnShootingStar(rect.left + rect.width / 2, rect.top + rect.height / 2);
+
+        constellationNoteTitle.textContent = star.title;
+        constellationNoteBody.textContent = star.note;
+        updateConstellationState(wasNew);
+      });
+
+      constellationNodes.appendChild(btn);
+    });
+
+    updateConstellationState(false);
+  }
+
+  function updateConstellationState(justLit) {
+    const stars = cfg.constellationStars || [];
+    const total = stars.length;
+    const count = litStarIds.size;
+
+    constellationCounter.textContent = count >= total
+      ? `${count} / ${total} · Созвездие собрано`
+      : `${count} / ${total}`;
+
+    constellationLines.querySelectorAll(".constellation-edge").forEach((edge) => {
+      const lit = litStarIds.has(edge.dataset.from) && litStarIds.has(edge.dataset.to);
+      edge.classList.toggle("is-lit", lit);
+    });
+
+    const complete = total > 0 && count >= total;
+    constellationNote.classList.toggle("is-complete", complete);
+    btnToGalaxy.classList.toggle("btn-primary", complete);
+    btnToGalaxy.classList.toggle("btn-secondary", !complete);
+    constellationCtaLabel.textContent = complete ? "Открыть галактику 2027" : "Перейти к галактике";
+
+    if (complete && justLit) {
+      setTimeout(() => audio.playClick(1046.5), 140);
+      skyField.spawnShootingStar();
+    }
+  }
+
+  if (constellationSky) {
+    constellationSky.addEventListener("click", (e) => {
+      skyField.spawnShootingStar(e.clientX, e.clientY);
+      audio.playClick(740);
+    });
   }
 
   function renderPhotoSwitcher() {
@@ -264,7 +419,7 @@
       el.setAttribute("aria-hidden", String(!active));
     });
 
-    btnBack.hidden = name !== "galaxy";
+    btnBack.hidden = name !== "galaxy" && name !== "constellation";
     galaxy.setActive(name === "galaxy");
 
     if (name === "intro") {
@@ -400,10 +555,22 @@
     letterSignature.classList.remove("is-visible");
     letterFullyShown = false;
 
-    const nodes = cfg.letterParagraphs.map((text) => {
+    const nodes = cfg.letterParagraphs.map((text, idx) => {
       const p = document.createElement("p");
       p.className = "letter-paragraph";
       p.textContent = text;
+      if (cfg.letterHeartEnd && idx === cfg.letterParagraphs.length - 1) {
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("class", "inline-heart");
+        svg.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS(svgNS, "path");
+        path.setAttribute("fill", "currentColor");
+        path.setAttribute("d", "M12 20.6l-1.45-1.32C5.4 14.66 2 11.58 2 7.8 2 4.72 4.42 2.3 7.5 2.3c1.74 0 3.41.81 4.5 2.09C13.09 3.11 14.76 2.3 16.5 2.3 19.58 2.3 22 4.72 22 7.8c0 3.78-3.4 6.86-8.55 11.49L12 20.6z");
+        svg.appendChild(path);
+        p.appendChild(svg);
+      }
       letterBody.appendChild(p);
       return p;
     });
@@ -442,8 +609,13 @@
     letterFullyShown = true;
   });
 
-  btnToGalaxy.addEventListener("click", () => {
+  btnToConstellation.addEventListener("click", () => {
     audio.playClick(520);
+    goToStage("constellation");
+  });
+
+  btnToGalaxy.addEventListener("click", () => {
+    audio.playClick(560);
     goToStage("galaxy");
   });
 

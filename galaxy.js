@@ -38,6 +38,7 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d", { alpha: true });
       this.stars = [];
+      this.shootingStars = [];
       this.width = 0;
       this.height = 0;
       this.px = 0;
@@ -94,6 +95,21 @@
       this.raf = requestAnimationFrame(loop);
     }
 
+    spawnShootingStar(originX, originY) {
+      if (REDUCED_MOTION) return;
+      const x = originX != null ? originX : Math.random() * this.width * 0.7 + this.width * 0.15;
+      const y = originY != null ? originY : Math.random() * this.height * 0.45 + 40;
+      const angle = (Math.random() > 0.5 ? 0.36 : 2.78) + (Math.random() - 0.5) * 0.25;
+      this.shootingStars.push({
+        x,
+        y,
+        vx: Math.cos(angle) * 14,
+        vy: Math.sin(angle) * 14,
+        life: 0,
+        maxLife: 20
+      });
+    }
+
     draw(t) {
       const ctx = this.ctx;
       ctx.clearRect(0, 0, this.width, this.height);
@@ -126,6 +142,31 @@
           ctx.lineTo(x, y + arm);
           ctx.stroke();
         }
+      }
+
+      // Delicate shooting stars triggered by user wishes
+      for (let i = this.shootingStars.length - 1; i >= 0; i--) {
+        const st = this.shootingStars[i];
+        st.x += st.vx;
+        st.y += st.vy;
+        st.life++;
+        const progress = st.life / st.maxLife;
+        if (progress >= 1) {
+          this.shootingStars.splice(i, 1);
+          continue;
+        }
+        const alpha = Math.sin(progress * Math.PI) * 0.85;
+        const tailX = st.x - st.vx * 5.5;
+        const tailY = st.y - st.vy * 5.5;
+        const grad = ctx.createLinearGradient(st.x, st.y, tailX, tailY);
+        grad.addColorStop(0, `rgba(246, 228, 192, ${alpha.toFixed(2)})`);
+        grad.addColorStop(1, "rgba(246, 228, 192, 0)");
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(st.x, st.y);
+        ctx.lineTo(tailX, tailY);
+        ctx.stroke();
       }
     }
   }
@@ -1316,8 +1357,8 @@
 
       ctx.textAlign = "center";
       ctx.fillStyle = "#eef0f5";
-      ctx.font = `400 62px "Bad Script", Georgia, serif`;
-      ctx.fillText(this.config.finaleCaptionTitle || "Я люблю тебя", W / 2, 1136);
+      ctx.font = `italic 500 54px "Cormorant Garamond", Georgia, serif`;
+      ctx.fillText(this.config.finaleCaptionTitle || "Мен сені жақсы көремін", W / 2, 1136);
 
       ctx.fillStyle = "#a3a9b8";
       ctx.font = `400 24px "Manrope", sans-serif`;

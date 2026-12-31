@@ -37,10 +37,10 @@
   /* Semantic */
   --danger: #e5484d;
 
-  /* Typography */
+  /* Typography — full Cyrillic Extended (Kazakh ә, ғ, қ, ң, ө, ұ, ү, і) */
   --font-display: "Cormorant Garamond", Georgia, serif;
   --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-script: "Bad Script", cursive;
+  --font-script: "Cormorant Garamond", Georgia, serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
   /* Radius scale */
@@ -256,6 +256,15 @@ button {
   margin-bottom: 24px;
 }
 
+.pin-countdown {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.pin-countdown:empty {
+  display: none;
+}
+
 .pin-title {
   font-size: clamp(28px, 6.8vw, 36px);
   margin-bottom: 8px;
@@ -385,7 +394,8 @@ button {
 .intro-name {
   margin: 0 0 8px;
   font-family: var(--font-script);
-  font-size: clamp(26px, 6vw, 34px);
+  font-style: italic;
+  font-size: clamp(28px, 6.5vw, 38px);
   line-height: 1.2;
   color: var(--accent);
 }
@@ -506,11 +516,12 @@ button {
 .envelope-recipient {
   position: absolute;
   left: 50%;
-  bottom: 28px;
+  bottom: 26px;
   transform: translateX(-50%);
   z-index: 5;
   font-family: var(--font-script);
-  font-size: 24px;
+  font-style: italic;
+  font-size: 26px;
   line-height: 1.1;
   color: var(--paper-ink);
   white-space: nowrap;
@@ -665,7 +676,8 @@ button {
 
 .paper-eyebrow {
   font-family: var(--font-script);
-  font-size: 17px;
+  font-style: italic;
+  font-size: 18px;
   line-height: 1.2;
   color: var(--paper-secondary);
 }
@@ -695,12 +707,22 @@ button {
 .letter-paragraph {
   margin: 0;
   font-family: var(--font-script);
-  font-size: clamp(16.5px, 4vw, 19.5px);
-  line-height: 1.46;
+  font-style: italic;
+  font-size: clamp(18px, 4.3vw, 21px);
+  line-height: 1.48;
   color: var(--paper-ink);
   opacity: 0;
   transform: translateY(6px);
   transition: opacity 520ms var(--ease), transform 520ms var(--ease);
+}
+
+.inline-heart {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  color: var(--seal-base);
 }
 
 .letter-paragraph.is-visible {
@@ -721,6 +743,7 @@ button {
 .paper-signature {
   margin-left: auto;
   font-family: var(--font-script);
+  font-style: italic;
   font-size: 22px;
   color: var(--paper-secondary);
   opacity: 0;
@@ -815,6 +838,206 @@ button {
 }
 
 /* ==========================================================================
+   STAGE 4.5: INTERACTIVE CONSTELLATION 2027
+   ========================================================================== */
+.constellation-shell {
+  width: 100%;
+  max-width: 460px;
+  max-height: calc(100dvh - 88px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.constellation-head {
+  width: 100%;
+  text-align: center;
+}
+
+.constellation-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.constellation-title {
+  font-size: clamp(28px, 6.5vw, 36px);
+  margin-bottom: 6px;
+}
+
+.constellation-subtitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.constellation-sky {
+  position: relative;
+  width: 100%;
+  height: min(320px, 39dvh);
+  min-height: 232px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--hairline);
+  background: radial-gradient(ellipse at 50% 45%, rgba(24, 30, 48, 0.42) 0%, rgba(11, 13, 20, 0.32) 100%);
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.constellation-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.constellation-edge {
+  stroke: rgba(238, 240, 245, 0.14);
+  stroke-width: 0.45;
+  stroke-dasharray: 1.6 2.0;
+  transition: stroke 520ms var(--ease), stroke-width 520ms var(--ease);
+}
+
+.constellation-edge.is-lit {
+  stroke: rgba(223, 185, 118, 0.78);
+  stroke-width: 0.65;
+  stroke-dasharray: none;
+}
+
+.constellation-nodes {
+  position: absolute;
+  inset: 0;
+}
+
+.star-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.star-node:hover {
+  color: var(--text-primary);
+}
+
+.star-node:active {
+  transform: translate(-50%, -50%) scale(0.95);
+}
+
+.star-orb {
+  position: relative;
+  z-index: 2;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--hairline-strong);
+  background: rgba(11, 13, 20, 0.90);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color var(--t-base) var(--ease),
+              background-color var(--t-base) var(--ease),
+              transform var(--t-base) var(--ease);
+}
+
+.star-orb svg {
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+  transition: color var(--t-base) var(--ease), transform var(--t-base) var(--ease);
+}
+
+.star-node.is-lit .star-orb {
+  border-color: var(--accent);
+  background: rgba(24, 21, 16, 0.92);
+  transform: scale(1.06);
+}
+
+.star-node.is-lit .star-orb svg {
+  color: var(--accent);
+  transform: rotate(45deg);
+}
+
+.star-node.is-selected .star-orb {
+  box-shadow: 0 0 0 4px rgba(223, 185, 118, 0.16);
+}
+
+.star-tag {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 14px;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--hairline);
+  background: rgba(11, 13, 20, 0.90);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: border-color var(--t-base) var(--ease), color var(--t-base) var(--ease);
+}
+
+.star-node.is-lit .star-tag {
+  border-color: rgba(223, 185, 118, 0.45);
+  color: var(--text-primary);
+}
+
+.constellation-note {
+  width: 100%;
+  min-height: 76px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: rgba(17, 20, 28, 0.72);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+
+.constellation-note.is-complete {
+  border-color: rgba(223, 185, 118, 0.4);
+}
+
+.constellation-note-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.constellation-note-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.constellation-actions {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+/* ==========================================================================
    STAGE 5: 3D GALAXY & TYPOGRAPHIC PORTRAIT
    ========================================================================== */
 .galaxy-viewport {
@@ -857,8 +1080,9 @@ button {
 .portrait-title {
   margin: 0 0 4px;
   font-family: var(--font-script);
-  font-size: clamp(28px, 6.5vw, 38px);
-  font-weight: 400;
+  font-style: italic;
+  font-size: clamp(26px, 6vw, 36px);
+  font-weight: 500;
   line-height: 1.12;
   color: var(--text-primary);
 }

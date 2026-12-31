@@ -73,6 +73,12 @@
   const btnReturnGalaxy = document.getElementById("btn-return-galaxy");
   const btnSaveCard = document.getElementById("btn-save-card");
   const btnShare = document.getElementById("btn-share");
+  const spinMeter = document.getElementById("spin-meter");
+  const orbitHintText = document.getElementById("orbit-hint-text");
+  const spinPercent = document.getElementById("spin-percent");
+  const spinProgressbar = document.getElementById("spin-progressbar");
+  const spinFill = document.getElementById("spin-fill");
+  const defaultOrbitHint = "Покрути и наклони галактику, чтобы сложить фото";
 
   // Toast
   const toastEl = document.getElementById("toast");
@@ -450,9 +456,19 @@
      STAGE 5: 3D Galaxy & Typographic Portrait Controller
      ------------------------------------------------------------------------ */
   const galaxy = new window.GalaxyStage(galaxyCanvas, cfg, {
-    onMorphStart() {
+    onSpinProgress(pct, cue) {
+      spinPercent.textContent = `${pct}%`;
+      spinFill.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
+      spinProgressbar.setAttribute("aria-valuenow", String(pct));
+      spinMeter.classList.toggle("is-active", pct > 0);
+      orbitHintText.textContent = cue || defaultOrbitHint;
+    },
+    onMorphStart(fromSpin) {
       controlsGalaxy.hidden = true;
       portraitCaption.classList.remove("is-visible");
+      if (fromSpin) {
+        audio.playClick(660);
+      }
     },
     onMorphComplete() {
       controlsPortrait.hidden = false;

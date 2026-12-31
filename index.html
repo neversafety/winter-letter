@@ -229,13 +229,21 @@
       <div class="galaxy-controls">
         <!-- Блок режима ГАЛАКТИКА -->
         <div class="control-group" id="controls-galaxy">
-          <p class="orbit-hint">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <ellipse cx="12" cy="12" rx="9" ry="3.6" />
-            </svg>
-            <span>Покрути галактику пальцем или мышкой</span>
-          </p>
+          <div class="spin-meter" id="spin-meter" aria-live="polite">
+            <div class="spin-meter-row">
+              <p class="orbit-hint" id="orbit-hint">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <ellipse cx="12" cy="12" rx="9" ry="3.6" />
+                </svg>
+                <span id="orbit-hint-text">Покрути и наклони галактику, чтобы сложить фото</span>
+              </p>
+              <span class="spin-percent mono-tag" id="spin-percent">0%</span>
+            </div>
+            <div class="spin-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="spin-progressbar">
+              <span class="spin-fill" id="spin-fill"></span>
+            </div>
+          </div>
           <button id="btn-morph-portrait" class="btn-primary btn-primary--wide" type="button">
             <span>Собрать портрет</span>
           </button>

@@ -152,8 +152,8 @@
       this.portraitStyle = "words"; // "words" | "stardust" | "warmth"
       this.activePhotoIndex = 0;
 
-      // 3D Orbit camera
-      this.rotX = 1.06;
+      // 3D Orbit camera (0.88 rad = graceful 50° tilt; user must tilt near upright >1.30 or edge-on <0.26 while spinning)
+      this.rotX = 0.88;
       this.rotY = 0.0;
       this.velX = 0;
       this.velY = 0.0024;
@@ -174,9 +174,19 @@
       // Transition clocks
       this.transStart = 0;
       this.transDuration = 2650;
-      this.startRotX = 1.06;
+      this.startRotX = 0.88;
       this.startRotY = 0;
       this.startZoom = 1;
+      this.morphStartPull = 0;
+
+      // Interactive spin-and-tilt assembly state ("немного сложнее")
+      // Requires sustained spinning + tilting the galaxy plane close to face-on (rotX near 0.10)
+      this.spinCharge = 0;       // 0..1
+      this.spinPull = 0;         // smoothed live pull toward portrait (0..0.46)
+      this.spinVelocity = 0;     // recent drag energy
+      this.lastSpinInteract = 0;
+      this.lastReportedPct = -1;
+      this.lastReportedCue = "";
 
       // Single phrase texture atlas + pooled particles
       this.atlasCanvas = null;
@@ -706,7 +716,7 @@
       }
     }
 
-    async morphToPortrait() {
+    async morphToPortrait(fromSpin = false) {
       if (this.state === "morphing" || this.state === "portrait") return;
       const photo = this.config.photos[this.activePhotoIndex];
       const entry = await this.ensurePhotoProcessed(photo);
@@ -714,14 +724,27 @@
 
       this.state = "morphing";
       this.transStart = performance.now();
-      this.transDuration = REDUCED_MOTION ? 420 : 2650;
+      this.transDuration = REDUCED_MOTION ? 420 : (fromSpin ? 1650 : 2650);
       this.startRotX = this.rotX;
       this.startRotY = this.rotY;
       this.startZoom = this.zoom;
+      this.morphStartPull = fromSpin ? this.spinPull : 0;
       this.velX = 0;
       this.velY = 0;
+      this.dragging = false;
+      this.spinCharge = 0;
+      this.spinPull = 0;
+      this.reportSpinProgress(0, "");
 
-      if (this.callbacks.onMorphStart) this.callbacks.onMorphStart();
+      if (this.callbacks.onMorphStart) this.callbacks.onMorphStart(fromSpin);
+    }
+
+    reportSpinProgress(pct, cue) {
+      if (!this.callbacks.onSpinProgress) return;
+      if (pct === this.lastReportedPct && cue === this.lastReportedCue) return;
+      this.lastReportedPct = pct;
+      this.lastReportedCue = cue;
+      this.callbacks.onSpinProgress(pct, cue);
     }
 
     returnToGalaxy() {
@@ -731,6 +754,10 @@
       this.transDuration = REDUCED_MOTION ? 320 : 1400;
       this.targetTiltX = 0;
       this.targetTiltY = 0;
+      this.spinCharge = 0;
+      this.spinPull = 0;
+      this.morphStartPull = 0;
+      this.reportSpinProgress(0, "");
       if (this.callbacks.onReturnStart) this.callbacks.onReturnStart();
     }
 
@@ -789,7 +816,9 @@
       const el = this.canvas;
 
       el.addEventListener("pointerdown", (e) => {
-        el.setPointerCapture(e.pointerId);
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {}
         this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (this.activePointers.size === 1) {
           this.dragging = true;
@@ -831,6 +860,27 @@
           this.rotX = clamp(this.rotX + dy * 0.0065, -0.45, 1.48);
           this.velY = dx * 0.0036;
           this.velX = dy * 0.0025;
+
+          // Spin-and-tilt resonance mechanic ("немного сложнее"):
+          // Spinning adds charge, but passing 56% requires tilting far from default (face-on >1.30 or edge-on <0.26)
+          const stepMag = Math.min(28, Math.hypot(dx, dy));
+          if (stepMag > 1.2) {
+            this.lastSpinInteract = performance.now();
+            this.spinVelocity = Math.min(1, this.spinVelocity + stepMag * 0.012);
+            const distFaceOn = Math.abs(this.rotX - 1.48);
+            const distEdgeOn = Math.abs(this.rotX - 0.05);
+            const bestErr = Math.min(distFaceOn, distEdgeOn);
+            const aligned = bestErr < 0.24;
+            const alignmentFactor = aligned
+              ? lerp(1.38, 0.78, bestErr / 0.24)
+              : 0.45;
+
+            const maxAllowed = aligned ? 1.0 : 0.56;
+            const gain = stepMag * 0.00056 * alignmentFactor;
+            if (this.spinCharge < maxAllowed) {
+              this.spinCharge = Math.min(maxAllowed, this.spinCharge + gain);
+            }
+          }
         } else if (this.state === "portrait") {
           this.targetTiltY = clamp(this.targetTiltY + dx * 0.0028, -0.24, 0.24);
           this.targetTiltX = clamp(this.targetTiltX - dy * 0.0028, -0.18, 0.18);
@@ -882,29 +932,82 @@
           this.velX = lerp(this.velX, 0, 0.08);
         }
         this.zoom = lerp(this.zoom, this.targetZoom, 0.10);
-        this.drawGalaxyCore(ctx, cx, cy, this.zoom, 1.0);
-        this.drawGalaxyParticles(ctx, cx, cy, fov, baseDist, this.rotX, this.rotY, this.zoom, 1.0);
+
+        // Update spin resonance decay & live preview pull
+        const idleMs = now - this.lastSpinInteract;
+        if (idleMs > 320 && this.spinCharge > 0) {
+          const decayRate = this.dragging ? 0.0012 : 0.0032;
+          this.spinCharge = Math.max(0, this.spinCharge - decayRate);
+        }
+        this.spinVelocity = lerp(this.spinVelocity, 0, 0.06);
+
+        const bestErr = Math.min(Math.abs(this.rotX - 1.48), Math.abs(this.rotX - 0.05));
+        const aligned = bestErr < 0.24;
+        const targetPull = aligned
+          ? smoothstep(0.18, 1.0, this.spinCharge) * 0.48
+          : smoothstep(0.22, 0.56, this.spinCharge) * 0.16;
+        this.spinPull = lerp(this.spinPull, targetPull, 0.12);
+
+        const pct = Math.round(this.spinCharge * 100);
+        let cue = "";
+        if (pct >= 80 && aligned) {
+          cue = "Почти сложилось, крути ещё чуть-чуть";
+        } else if (pct >= 42 && !aligned) {
+          cue = "Теперь наклони галактику вверх или вниз";
+        } else if (pct >= 12) {
+          cue = aligned ? "Отличный ракурс, продолжай крутить" : "Крути дальше и поймай ракурс";
+        }
+        this.reportSpinProgress(pct, cue);
+
+        // Lock in and assemble portrait automatically once charged to 100%
+        if (this.spinCharge >= 0.995 && aligned) {
+          this.morphToPortrait(true);
+          return;
+        }
+
+        const coreAlpha = 1 - this.spinPull * 1.1;
+        if (coreAlpha > 0.02) {
+          this.drawGalaxyCore(ctx, cx, cy, this.zoom, coreAlpha);
+        }
+        // Subtle ghost shimmer of the portrait when user gets close while spinning
+        if (this.spinPull > 0.22) {
+          const ghostAlpha = smoothstep(0.22, 0.48, this.spinPull) * 0.30;
+          this.drawPortraitLayer(ctx, ghostAlpha, now, lerp(0.90, 0.96, ghostAlpha / 0.30));
+        }
+
+        if (this.spinPull > 0.008) {
+          this.drawMorphParticles(ctx, cx, cy, fov, baseDist, this.rotX, this.rotY, this.zoom, this.spinPull, 1.0);
+        } else {
+          this.drawGalaxyParticles(ctx, cx, cy, fov, baseDist, this.rotX, this.rotY, this.zoom, 1.0);
+        }
         return;
       }
 
       if (this.state === "morphing") {
         const rawT = clamp((now - this.transStart) / this.transDuration, 0, 1);
-        const flipT = easeInOutCubic(clamp(rawT / 0.42, 0, 1));
-        const curRotX = lerp(this.startRotX, 0, flipT);
-        const curRotY = lerp(this.startRotY, this.startRotY + Math.PI * 1.5, flipT);
-        const curZoom = lerp(this.startZoom, 1.05, flipT);
+        const fromSpin = this.morphStartPull > 0.05;
 
-        const coreAlpha = 1 - easeOutQuart(clamp(rawT / 0.52, 0, 1));
+        const flipT = easeInOutCubic(clamp(rawT / (fromSpin ? 0.30 : 0.42), 0, 1));
+        const curRotX = lerp(this.startRotX, 0, flipT);
+        const curRotY = lerp(this.startRotY, this.startRotY + Math.PI * (fromSpin ? 0.65 : 1.5), flipT);
+        const curZoom = lerp(this.startZoom, 1.04, flipT);
+
+        const coreAlpha = (1 - this.morphStartPull) * (1 - easeOutQuart(clamp(rawT / 0.48, 0, 1)));
         if (coreAlpha > 0.01) {
           this.drawGalaxyCore(ctx, cx, cy, curZoom, coreAlpha);
         }
 
-        const morphPhase = clamp((rawT - 0.30) / 0.64, 0, 1);
-        const portraitAlpha = easeOutQuart(clamp((rawT - 0.50) / 0.46, 0, 1));
+        const morphBase = fromSpin ? 0.05 : 0.30;
+        const morphSpan = fromSpin ? 0.85 : 0.64;
+        const rawMorph = clamp((rawT - morphBase) / morphSpan, 0, 1);
+        const morphPhase = lerp(this.morphStartPull, 1, rawMorph);
+
+        const portraitStart = fromSpin ? 0.22 : 0.50;
+        const portraitAlpha = easeOutQuart(clamp((rawT - portraitStart) / (0.96 - portraitStart), 0, 1));
         const particleFade = 1 - easeInOutCubic(clamp((rawT - 0.72) / 0.28, 0, 1)) * 0.88;
 
         if (portraitAlpha > 0.01) {
-          this.drawPortraitLayer(ctx, portraitAlpha, now, lerp(0.93, 1.0, portraitAlpha));
+          this.drawPortraitLayer(ctx, portraitAlpha, now, lerp(0.94, 1.0, portraitAlpha));
         }
 
         this.drawMorphParticles(ctx, cx, cy, fov, baseDist, curRotX, curRotY, curZoom, morphPhase, particleFade);
@@ -938,7 +1041,7 @@
         const rawT = clamp((now - this.transStart) / this.transDuration, 0, 1);
         const backMorph = 1 - easeInOutCubic(rawT);
         const portraitAlpha = 1 - easeOutQuart(clamp(rawT / 0.36, 0, 1));
-        const curRotX = lerp(0, 1.06, easeInOutCubic(rawT));
+        const curRotX = lerp(0, 0.88, easeInOutCubic(rawT));
         const curRotY = lerp(0, 0.8, easeInOutCubic(rawT));
         const coreAlpha = easeInOutCubic(clamp((rawT - 0.35) / 0.65, 0, 1));
 
@@ -952,7 +1055,7 @@
 
         if (rawT >= 1) {
           this.state = "galaxy";
-          this.rotX = 1.06;
+          this.rotX = 0.88;
           this.rotY = 0.8;
           this.zoom = 1.0;
           this.targetZoom = 1.0;

@@ -223,6 +223,11 @@
 
   function renderPhotoSwitcher() {
     photoSwitcher.innerHTML = "";
+    if (!cfg.photos || cfg.photos.length <= 1) {
+      photoSwitcher.hidden = true;
+      return;
+    }
+    photoSwitcher.hidden = false;
     cfg.photos.forEach((p, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -264,6 +269,13 @@
 
     if (name === "letter") {
       startLetterReveal();
+      // Quietly pre-bake the high-res portrait while the reader enjoys the letter
+      const warmUp = () => galaxy.preloadAllPhotos();
+      if ("requestIdleCallback" in window) {
+        window.requestIdleCallback(warmUp, { timeout: 1200 });
+      } else {
+        setTimeout(warmUp, 500);
+      }
     }
   }
 

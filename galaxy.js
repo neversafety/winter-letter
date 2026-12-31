@@ -1,6 +1,9 @@
 /* ==========================================================================
-   Starfield background + 3D Multilingual Text Galaxy -> Typographic Portrait
-   Zero getImageData in animation loop; pre-baked sprite atlas & portrait layers.
+   Optimized Starfield + 3D Multilingual Text Galaxy -> High-Clarity Portrait
+   - Single texture atlas for all phrases (GPU batch friendly)
+   - Zero-GC pre-allocated projection pool
+   - Unsharp-masked 1024x1100 portrait plate with lazy secondary styles
+   - Adaptive FPS & visibility pause for smooth, cool mobile/desktop performance
    ========================================================================== */
 (function () {
   const DPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -22,13 +25,18 @@
     return 1 - Math.pow(1 - t, 4);
   }
 
+  function smoothstep(edge0, edge1, x) {
+    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
   /* ------------------------------------------------------------------------
-     1. Deep-Sky Background Starfield (subtle, restrained, no neon)
+     1. Deep-Sky Starfield (throttled to 24fps + pauses when tab hidden)
      ------------------------------------------------------------------------ */
   class SkyField {
     constructor(canvas) {
       this.canvas = canvas;
-      this.ctx = canvas.getContext("2d");
+      this.ctx = canvas.getContext("2d", { alpha: true });
       this.stars = [];
       this.width = 0;
       this.height = 0;
@@ -37,12 +45,14 @@
       this.tx = 0;
       this.ty = 0;
       this.raf = 0;
+      this.lastDraw = 0;
+
       this.resize();
       window.addEventListener("resize", () => this.resize());
       window.addEventListener("pointermove", (e) => {
         if (REDUCED_MOTION) return;
-        this.tx = (e.clientX / Math.max(1, this.width) - 0.5) * 14;
-        this.ty = (e.clientY / Math.max(1, this.height) - 0.5) * 10;
+        this.tx = (e.clientX / Math.max(1, this.width) - 0.5) * 12;
+        this.ty = (e.clientY / Math.max(1, this.height) - 0.5) * 9;
       }, { passive: true });
       this.start();
     }
@@ -54,32 +64,31 @@
       this.canvas.height = Math.round(this.height * DPR);
       this.ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-      const count = Math.min(200, Math.max(95, Math.floor((this.width * this.height) / 7200)));
+      const count = Math.min(140, Math.max(72, Math.floor((this.width * this.height) / 9600)));
       this.stars = [];
       for (let i = 0; i < count; i++) {
         const bright = Math.random() > 0.88;
         this.stars.push({
           x: Math.random() * this.width,
           y: Math.random() * this.height,
-          r: bright ? 1.2 + Math.random() * 1.1 : 0.45 + Math.random() * 0.85,
+          r: bright ? 1.15 + Math.random() * 1.0 : 0.45 + Math.random() * 0.8,
           depth: 0.25 + Math.random() * 0.75,
-          baseAlpha: bright ? 0.55 + Math.random() * 0.35 : 0.16 + Math.random() * 0.36,
+          baseAlpha: bright ? 0.55 + Math.random() * 0.35 : 0.16 + Math.random() * 0.34,
           phase: Math.random() * Math.PI * 2,
-          speed: 0.4 + Math.random() * 0.9,
+          speed: 0.4 + Math.random() * 0.85,
           warm: Math.random() > 0.72,
           cross: bright && Math.random() > 0.55
         });
       }
-      if (REDUCED_MOTION) this.draw(0);
+      this.draw(0);
     }
 
     start() {
-      if (REDUCED_MOTION) {
-        this.draw(0);
-        return;
-      }
+      if (REDUCED_MOTION) return;
       const loop = (now) => {
         this.raf = requestAnimationFrame(loop);
+        if (document.hidden || now - this.lastDraw < 42) return; // ~24fps
+        this.lastDraw = now;
         this.draw(now * 0.001);
       };
       this.raf = requestAnimationFrame(loop);
@@ -88,8 +97,8 @@
     draw(t) {
       const ctx = this.ctx;
       ctx.clearRect(0, 0, this.width, this.height);
-      this.px = lerp(this.px, this.tx, 0.04);
-      this.py = lerp(this.py, this.ty, 0.04);
+      this.px = lerp(this.px, this.tx, 0.07);
+      this.py = lerp(this.py, this.ty, 0.07);
 
       for (let i = 0; i < this.stars.length; i++) {
         const s = this.stars[i];
@@ -98,8 +107,8 @@
         const x = s.x - this.px * s.depth;
         const y = s.y - this.py * s.depth;
         const fill = s.warm
-          ? `rgba(235, 214, 178, ${alpha.toFixed(3)})`
-          : `rgba(226, 232, 245, ${alpha.toFixed(3)})`;
+          ? `rgba(235, 214, 178, ${alpha.toFixed(2)})`
+          : `rgba(226, 232, 245, ${alpha.toFixed(2)})`;
 
         ctx.fillStyle = fill;
         ctx.beginPath();
@@ -107,7 +116,7 @@
         ctx.fill();
 
         if (s.cross) {
-          const arm = s.r * 3.4;
+          const arm = s.r * 3.2;
           ctx.strokeStyle = fill;
           ctx.lineWidth = 0.65;
           ctx.beginPath();
@@ -122,30 +131,32 @@
   }
 
   /* ------------------------------------------------------------------------
-     2. 3D Text Galaxy & Typographic Portrait Stage
+     2. 3D Text Galaxy & High-Clarity Typographic Portrait Stage
      ------------------------------------------------------------------------ */
   class GalaxyStage {
     constructor(canvas, config, callbacks = {}) {
       this.canvas = canvas;
-      this.ctx = canvas.getContext("2d");
+      this.ctx = canvas.getContext("2d", { alpha: true });
       this.config = config;
       this.callbacks = callbacks;
 
       this.width = 0;
       this.height = 0;
+      this.portraitBox = { w: 320, h: 344, cx: 195, cy: 320 };
       this.active = false;
       this.raf = 0;
+      this.lastIdleFrame = 0;
 
       // Modes: "galaxy" | "morphing" | "portrait" | "returning" | "switching"
       this.state = "galaxy";
       this.portraitStyle = "words"; // "words" | "stardust" | "warmth"
       this.activePhotoIndex = 0;
 
-      // 3D Orbit camera state
+      // 3D Orbit camera
       this.rotX = 1.06;
       this.rotY = 0.0;
       this.velX = 0;
-      this.velY = 0.0022;
+      this.velY = 0.0024;
       this.zoom = 1.0;
       this.targetZoom = 1.0;
       this.dragging = false;
@@ -154,7 +165,7 @@
       this.pinchDist = 0;
       this.activePointers = new Map();
 
-      // Portrait subtle tilt
+      // Portrait tilt
       this.tiltX = 0;
       this.tiltY = 0;
       this.targetTiltX = 0;
@@ -162,55 +173,81 @@
 
       // Transition clocks
       this.transStart = 0;
-      this.transDuration = 2850;
+      this.transDuration = 2650;
       this.startRotX = 1.06;
       this.startRotY = 0;
       this.startZoom = 1;
 
-      // Pre-baked phrase sprite atlas
-      this.sprites = [];
+      // Single phrase texture atlas + pooled particles
+      this.atlasCanvas = null;
+      this.spriteRects = [];
       this.particles = [];
+      this.projPool = [];
       this.photoCache = new Map();
-      this.pendingPhotoIndex = null;
       this.shimmerStep = 0;
       this.lastShimmer = 0;
 
-      this.buildPhraseSprites();
+      this.buildPhraseAtlas();
       this.buildGalaxyParticles();
       this.bindInteraction();
       this.resize();
       window.addEventListener("resize", () => this.resize());
     }
 
-    buildPhraseSprites() {
+    /**
+     * Packs all multilingual phrases into ONE single offscreen canvas texture atlas.
+     */
+    buildPhraseAtlas() {
       const phrases = this.config.phrases || ["Я тебя люблю", "I love you"];
-      this.sprites = phrases.map((text, idx) => {
-        const c = document.createElement("canvas");
-        const fontSize = 22;
-        const padX = 10;
-        const padY = 6;
-        const tmp = c.getContext("2d");
-        tmp.font = `500 ${fontSize}px "Manrope", -apple-system, sans-serif`;
-        const w = Math.ceil(tmp.measureText(text).width) + padX * 2;
-        const h = fontSize + padY * 2;
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext("2d");
-        ctx.font = `500 ${fontSize}px "Manrope", -apple-system, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        // Subtle warm-ivory vs cool-starlight tint (zero purple!)
-        ctx.fillStyle = idx % 4 === 0 ? "#f2e1be" : "#edf0f7";
-        ctx.fillText(text, w / 2, h / 2);
-        return { canvas: c, w, h, text };
-      });
+      const fontSize = 20;
+      const padX = 10;
+      const rowH = 30;
+      const atlasW = 1024;
+
+      const measureCanvas = document.createElement("canvas");
+      const mctx = measureCanvas.getContext("2d");
+      mctx.font = `500 ${fontSize}px "Manrope", -apple-system, sans-serif`;
+
+      const rects = [];
+      let cx = 2;
+      let cy = 2;
+      for (let i = 0; i < phrases.length; i++) {
+        const text = phrases[i];
+        const w = Math.ceil(mctx.measureText(text).width) + padX * 2;
+        if (cx + w + 4 > atlasW) {
+          cx = 2;
+          cy += rowH + 4;
+        }
+        rects.push({ x: cx, y: cy, w, h: rowH, text, warm: i % 4 === 0 });
+        cx += w + 4;
+      }
+
+      const atlasH = cy + rowH + 6;
+      const atlas = document.createElement("canvas");
+      atlas.width = atlasW;
+      atlas.height = atlasH;
+      const ctx = atlas.getContext("2d");
+      ctx.font = `500 ${fontSize}px "Manrope", -apple-system, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        ctx.fillStyle = r.warm ? "#f2e1be" : "#edf0f7";
+        ctx.fillText(r.text, r.x + r.w / 2, r.y + r.h / 2);
+      }
+
+      this.atlasCanvas = atlas;
+      this.spriteRects = rects;
     }
 
     buildGalaxyParticles() {
-      const count = 1700;
+      const isCompact = window.innerWidth < 640;
+      const count = isCompact ? 960 : 1280;
       const arms = 4;
-      const maxRadius = 295;
+      const maxRadius = 290;
       this.particles = [];
+      this.projPool = new Array(count);
 
       for (let i = 0; i < count; i++) {
         const u = Math.random();
@@ -218,18 +255,14 @@
         const normR = r / maxRadius;
         const armIndex = i % arms;
         const baseAngle = (armIndex / arms) * Math.PI * 2;
-        // Tight logarithmic spiral arms like the reference video
         const spiralTwist = Math.pow(normR, 0.82) * 5.6;
-        const spread = (0.14 + normR * 0.28) * (Math.random() - 0.5) * 2;
+        const spread = (0.13 + normR * 0.27) * (Math.random() - 0.5) * 2;
         const angle = baseAngle + spiralTwist + spread;
 
         const gx = Math.cos(angle) * r;
         const gz = Math.sin(angle) * r;
-        // Flat spiral disc with tight glowing bulge at core
-        const bulge = Math.exp(-r / 52) * 22 + 5;
+        const bulge = Math.exp(-r / 50) * 20 + 4.5;
         const gy = (Math.random() - 0.5) * bulge;
-
-        const spriteIndex = Math.floor(Math.random() * this.sprites.length);
 
         this.particles.push({
           gx, gy, gz,
@@ -238,15 +271,16 @@
           ty: (Math.random() - 0.5) * 320,
           tz: 0,
           tBright: 0.6,
-          x: gx, y: gy, z: gz,
-          spriteIndex,
-          baseScale: lerp(0.42, 0.25, normR) * (0.85 + Math.random() * 0.30),
-          baseAlpha: lerp(0.96, 0.50, normR),
-          delay: Math.random() * 0.24,
+          spriteIndex: Math.floor(Math.random() * this.spriteRects.length),
+          baseScale: lerp(0.45, 0.27, normR) * (0.86 + Math.random() * 0.28),
+          baseAlpha: lerp(0.96, 0.52, normR),
+          delay: Math.random() * 0.22,
           arcSign: Math.random() > 0.5 ? 1 : -1,
-          arcAmp: 28 + Math.random() * 78,
+          arcAmp: 26 + Math.random() * 70,
           seed: Math.random() * 100
         });
+
+        this.projPool[i] = { sx: 0, sy: 0, z: 0, scale: 0, alpha: 0, spriteIndex: 0 };
       }
     }
 
@@ -259,6 +293,32 @@
       this.canvas.width = Math.round(this.width * DPR);
       this.canvas.height = Math.round(this.height * DPR);
       this.ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      this.portraitBox = this.computePortraitBox();
+
+      const cur = this.getCurrentProcessed();
+      if (cur && cur.targets) {
+        this.assignTargets(cur.targets);
+      }
+    }
+
+    computePortraitBox() {
+      const topPad = 56;
+      const bottomPad = 88;
+      const availW = Math.max(240, this.width - 24);
+      const availH = Math.max(260, this.height - topPad - bottomPad);
+      const ratio = 1024 / 1100;
+      let w = Math.min(availW, 500);
+      let h = w / ratio;
+      if (h > availH) {
+        h = availH;
+        w = h * ratio;
+      }
+      return {
+        w,
+        h,
+        cx: this.width / 2,
+        cy: topPad + (availH - h) / 2 + h / 2 - 6
+      };
     }
 
     setActive(isActive) {
@@ -273,6 +333,16 @@
               return;
             }
             this.raf = requestAnimationFrame(loop);
+            if (document.hidden) return;
+            // Adaptive frame-rate: full 60fps during motion/drag, calm 18fps when portrait rests
+            const isIdlePortrait = this.state === "portrait" &&
+              !this.dragging &&
+              Math.abs(this.tiltX - this.targetTiltX) < 0.002 &&
+              Math.abs(this.tiltY - this.targetTiltY) < 0.002;
+            if (isIdlePortrait) {
+              if (now - this.lastIdleFrame < 55) return;
+              this.lastIdleFrame = now;
+            }
             this.render(now);
           };
           this.raf = requestAnimationFrame(loop);
@@ -282,12 +352,9 @@
 
     preloadAllPhotos() {
       const photos = this.config.photos || [];
-      photos.forEach((p, i) => {
-        this.ensurePhotoProcessed(p).then((entry) => {
-          if (i === this.activePhotoIndex && entry) {
-            this.assignTargets(entry.targets);
-          }
-        });
+      if (!photos[this.activePhotoIndex]) return;
+      this.ensurePhotoProcessed(photos[this.activePhotoIndex]).then((entry) => {
+        if (entry) this.assignTargets(entry.targets);
       });
     }
 
@@ -333,24 +400,21 @@
         return this.photoCache.get(cacheKey);
       }
       const img = await this.loadImage(photo);
-      const processed = this.buildPortraitLayers(img, photo);
+      const processed = this.buildPortraitCore(img, photo);
       this.photoCache.set(cacheKey, processed);
       return processed;
     }
 
     /**
-     * Reads pixels ONCE when the photo loads and pre-bakes:
-     * 1) wordsCanvas    — crisp photographic-fidelity typographic portrait (source-in text mask)
-     * 2) stardustCanvas — fine luminous halftone stardust portrait (unslop effects.md)
-     * 3) warmthCanvas   — softly color-tinted typographic portrait
-     * 4) targets        — luminance-weighted 3D particle target coordinates
+     * Reads pixels ONCE, applies a subtle unsharp mask for razor-sharp faces,
+     * builds the primary "words" layer immediately, and defers "stardust"/"warmth"
+     * until requested for instant startup.
      */
-    buildPortraitLayers(img, photo) {
-      const outW = 780;
-      const outH = 840;
+    buildPortraitCore(img, photo) {
+      const outW = 1024;
+      const outH = 1100;
       const aspect = outW / outH;
 
-      // Smart framing using focusX, focusY, zoom
       const iw = img.naturalWidth || img.width;
       const ih = img.naturalHeight || img.height;
       const zoom = photo.zoom || 1.0;
@@ -365,23 +429,24 @@
       }
 
       const fx = photo.focusX != null ? photo.focusX : 0.5;
-      const fy = photo.focusY != null ? photo.focusY : 0.46;
+      const fy = photo.focusY != null ? photo.focusY : 0.45;
       const sx = clamp(iw * fx - cropW / 2, 0, Math.max(0, iw - cropW));
       const sy = clamp(ih * fy - cropH / 2, 0, Math.max(0, ih - cropH));
 
-      const contrast = photo.contrast || 1.18;
-      const gamma = photo.gamma || 0.84;
-
-      // High-res photo buffer (read ONCE) for razor-sharp facial fidelity inside text strokes
+      // Step 1: Draw high-res cropped source ONCE
       const hiCanvas = document.createElement("canvas");
       hiCanvas.width = outW;
       hiCanvas.height = outH;
       const hctx = hiCanvas.getContext("2d", { willReadFrequently: true });
+      hctx.imageSmoothingEnabled = true;
+      hctx.imageSmoothingQuality = "high";
       hctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, outW, outH);
-      const hiImg = hctx.getImageData(0, 0, outW, outH);
-      const hiData = hiImg.data;
+      const src = hctx.getImageData(0, 0, outW, outH).data;
 
-      // Build enhanced monochrome & warm-color pixel plates with soft wide vignette
+      const contrast = photo.contrast || 1.16;
+      const gamma = photo.gamma || 0.86;
+
+      // Step 2: Unsharp mask + tone/vignette shaping into mono & warm plates
       const monoPlate = document.createElement("canvas");
       monoPlate.width = outW;
       monoPlate.height = outH;
@@ -396,100 +461,92 @@
       const warmImg = wpctx.createImageData(outW, outH);
       const wData = warmImg.data;
 
+      // Precompute fast luminance array for 3x3 unsharp kernel
+      const totalPx = outW * outH;
+      const rawLum = new Float32Array(totalPx);
+      for (let i = 0; i < totalPx; i++) {
+        const p = i * 4;
+        rawLum[i] = (0.299 * src[p] + 0.587 * src[p + 1] + 0.114 * src[p + 2]) / 255;
+      }
+
+      const sharpAmount = 0.68;
       for (let y = 0; y < outH; y++) {
         const ny = (y / (outH - 1)) * 2 - 1;
+        const yUp = y > 0 ? y - 1 : 0;
+        const yDn = y < outH - 1 ? y + 1 : outH - 1;
+        const rowOff = y * outW;
+        const upOff = yUp * outW;
+        const dnOff = yDn * outW;
+
         for (let x = 0; x < outW; x++) {
           const nx = (x / (outW - 1)) * 2 - 1;
-          const p = (y * outW + x) * 4;
-          const r = hiData[p];
-          const g = hiData[p + 1];
-          const b = hiData[p + 2];
+          const idx = rowOff + x;
+          const p = idx * 4;
 
-          // Gentle wide elliptical vignette so BOTH faces stay bright edge-to-edge
-          const dist = Math.sqrt(nx * nx * 0.80 + ny * ny * 0.88);
-          const vig = 1 - smoothstep(0.76, 1.12, dist);
+          // Seamless elliptical + rectangular feather so edges melt cleanly into the night sky
+          const dist = Math.sqrt(nx * nx * 0.84 + ny * ny * 0.86);
+          const radialVig = 1 - smoothstep(0.74, 1.06, dist);
+          const borderFade = (1 - smoothstep(0.78, 1.0, Math.abs(nx))) * (1 - smoothstep(0.80, 1.0, Math.abs(ny)));
+          const vig = radialVig * borderFade;
+          if (vig <= 0.004) continue;
 
-          let l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-          l = Math.pow(clamp(l, 0, 1), gamma);
-          l = clamp((l - 0.46) * contrast + 0.54, 0, 1);
-          const boosted = clamp(Math.pow(l, 0.82) * 1.16, 0, 1);
-          const a = Math.round(clamp(boosted * vig * 255, 0, 255));
+          const xL = x > 0 ? x - 1 : 0;
+          const xR = x < outW - 1 ? x + 1 : outW - 1;
 
-          // Pearl-ivory luminance tone for monochrome words mode
-          mData[p] = Math.round(lerp(186, 252, boosted));
-          mData[p + 1] = Math.round(lerp(192, 247, boosted));
-          mData[p + 2] = Math.round(lerp(208, 236, boosted));
-          mData[p + 3] = a;
+          // 4-neighbor unsharp mask on luminance for crisp eyes, brows, lips & hair
+          const center = rawLum[idx];
+          const blur = (rawLum[upOff + x] + rawLum[dnOff + x] + rawLum[rowOff + xL] + rawLum[rowOff + xR]) * 0.25;
+          let sharp = clamp(center + (center - blur) * sharpAmount, 0, 1);
 
-          // Warm natural color tone boosted slightly for legibility on dark sky
-          wData[p] = Math.round(clamp(lerp(r, 255, 0.22) * 1.12, 0, 255));
-          wData[p + 1] = Math.round(clamp(lerp(g, 246, 0.20) * 1.10, 0, 255));
-          wData[p + 2] = Math.round(clamp(lerp(b, 230, 0.18) * 1.08, 0, 255));
-          wData[p + 3] = Math.round(clamp(Math.pow(l, 0.78) * 1.18 * vig * 255, 0, 255));
+          // Gentle gamma & contrast lift
+          sharp = Math.pow(sharp, gamma);
+          sharp = clamp((sharp - 0.46) * contrast + 0.53, 0, 1);
+          const finalL = clamp(Math.pow(sharp, 0.84) * 1.14, 0, 1);
+          const alpha = Math.round(clamp(finalL * vig * 255, 0, 255));
+
+          // Monochrome ivory-silver pixels
+          mData[p] = Math.round(lerp(182, 254, finalL));
+          mData[p + 1] = Math.round(lerp(188, 249, finalL));
+          mData[p + 2] = Math.round(lerp(205, 240, finalL));
+          mData[p + 3] = alpha;
+
+          // Warm color pixels with subtle local sharpness transfer
+          const detailGain = center > 0.02 ? clamp(sharp / Math.max(0.02, Math.pow(center, gamma)), 0.72, 1.38) : 1;
+          wData[p] = Math.round(clamp(lerp(src[p], 255, 0.16) * detailGain * 1.06, 0, 255));
+          wData[p + 1] = Math.round(clamp(lerp(src[p + 1], 248, 0.15) * detailGain * 1.05, 0, 255));
+          wData[p + 2] = Math.round(clamp(lerp(src[p + 2], 235, 0.14) * detailGain * 1.04, 0, 255));
+          wData[p + 3] = Math.round(clamp(Math.pow(sharp, 0.80) * 1.16 * vig * 255, 0, 255));
         }
       }
       mctx.putImageData(monoImg, 0, 0);
       wpctx.putImageData(warmImg, 0, 0);
 
-      // Build dense continuous wall-to-wall multilingual typography mask
+      // Step 3: Dense high-DPI multilingual typography mask (crisp fine rows)
       const textMask = document.createElement("canvas");
       textMask.width = outW;
       textMask.height = outH;
       const tctx = textMask.getContext("2d");
       tctx.fillStyle = "#ffffff";
-      tctx.font = `600 8.5px "Manrope", -apple-system, sans-serif`;
+      tctx.font = `600 7.6px "Manrope", -apple-system, sans-serif`;
       tctx.textBaseline = "middle";
       tctx.textAlign = "left";
 
       const phrases = this.config.phrases || ["Я тебя люблю", "I love you"];
       const longRibbon = phrases.join(" · ") + " · " + phrases.slice().reverse().join(" · ") + " · ";
-      const rowStep = 7.4;
+      const rowStep = 6.4;
 
-      for (let row = 0, py = 5; py < outH; row++, py += rowStep) {
-        const offset = (row * 17) % longRibbon.length;
-        const lineText = (longRibbon.slice(offset) + longRibbon + longRibbon).slice(0, 220);
-        tctx.fillText(lineText, -8, py);
+      for (let row = 0, py = 4; py < outH; row++, py += rowStep) {
+        const offset = (row * 19) % longRibbon.length;
+        const lineText = (longRibbon.slice(offset) + longRibbon + longRibbon + longRibbon).slice(0, 310);
+        tctx.fillText(lineText, -6, py);
       }
 
-      // 1) Words Portrait ("Из слов"): crisp photographic face etched into dense micro-phrases
-      const wordsCanvas = document.createElement("canvas");
-      wordsCanvas.width = outW;
-      wordsCanvas.height = outH;
-      const wctx = wordsCanvas.getContext("2d");
-      // Subtle 20% soft photographic under-layer gives smooth eye/skin shading behind the crisp letters
-      wctx.globalAlpha = 0.22;
-      wctx.drawImage(monoPlate, 0, 0);
-      wctx.globalAlpha = 1;
-      // Crisp text layer masked directly by high-res luminance plate
-      const maskedWords = document.createElement("canvas");
-      maskedWords.width = outW;
-      maskedWords.height = outH;
-      const mwctx = maskedWords.getContext("2d");
-      mwctx.drawImage(textMask, 0, 0);
-      mwctx.globalCompositeOperation = "source-in";
-      mwctx.drawImage(monoPlate, 0, 0);
-      wctx.drawImage(maskedWords, 0, 0);
+      // Primary mode ("Из слов"): crisp photo detail + bright micro-text etched directly on top
+      const wordsCanvas = this.composeTextPortrait(outW, outH, monoPlate, textMask, 0.44);
 
-      // 3) Warmth Portrait ("Тёплый свет"): warm glowing photo colors inside the words
-      const warmthCanvas = document.createElement("canvas");
-      warmthCanvas.width = outW;
-      warmthCanvas.height = outH;
-      const cctx = warmthCanvas.getContext("2d");
-      cctx.globalAlpha = 0.26;
-      cctx.drawImage(warmPlate, 0, 0);
-      cctx.globalAlpha = 1;
-      const maskedWarm = document.createElement("canvas");
-      maskedWarm.width = outW;
-      maskedWarm.height = outH;
-      const mwc = maskedWarm.getContext("2d");
-      mwc.drawImage(textMask, 0, 0);
-      mwc.globalCompositeOperation = "source-in";
-      mwc.drawImage(warmPlate, 0, 0);
-      cctx.drawImage(maskedWarm, 0, 0);
-
-      // Downsample for Stardust halftone + 3D morph particle target sampling
-      const sampleW = 164;
-      const sampleH = 176;
+      // Downsample monoPlate ONCE for 3D particle target sampling & lazy stardust
+      const sampleW = 160;
+      const sampleH = 172;
       const sampleCanvas = document.createElement("canvas");
       sampleCanvas.width = sampleW;
       sampleCanvas.height = sampleH;
@@ -497,54 +554,12 @@
       sctx.drawImage(monoPlate, 0, 0, sampleW, sampleH);
       const sData = sctx.getImageData(0, 0, sampleW, sampleH).data;
 
-      // 2) Stardust / Fine Halftone Constellation Portrait ("Звёздная пыль")
-      const stardustCanvas = document.createElement("canvas");
-      stardustCanvas.width = outW;
-      stardustCanvas.height = outH;
-      const dctx = stardustCanvas.getContext("2d");
-      // Subtle glow bed for smooth skin readability
-      dctx.globalAlpha = 0.14;
-      dctx.drawImage(monoPlate, 0, 0);
-      dctx.globalAlpha = 1;
-
-      const cell = 5.4;
-      const shimmerCells = [];
-      const shimmerGlyphs = "ЯтебялюблюIloveyou·";
-      for (let py = cell; py < outH - cell; py += cell) {
-        const syIdx = clamp(Math.floor((py / outH) * sampleH), 0, sampleH - 1);
-        for (let px = cell; px < outW - cell; px += cell) {
-          const sxIdx = clamp(Math.floor((px / outW) * sampleW), 0, sampleW - 1);
-          const alphaNorm = sData[(syIdx * sampleW + sxIdx) * 4 + 3] / 255;
-          if (alphaNorm < 0.05) continue;
-
-          const rad = Math.max(0.45, Math.pow(alphaNorm, 0.88) * (cell * 0.44));
-          const warmTone = alphaNorm > 0.65;
-          dctx.fillStyle = warmTone
-            ? `rgba(246, 232, 202, ${clamp(alphaNorm * 1.05, 0.1, 0.98).toFixed(3)})`
-            : `rgba(222, 228, 242, ${clamp(alphaNorm * 0.96, 0.08, 0.95).toFixed(3)})`;
-          dctx.beginPath();
-          dctx.arc(px, py, rad, 0, Math.PI * 2);
-          dctx.fill();
-
-          if (alphaNorm > 0.56 && Math.random() < 0.012) {
-            shimmerCells.push({
-              x: px,
-              y: py,
-              ch: shimmerGlyphs[Math.floor(Math.random() * shimmerGlyphs.length)],
-              lum: alphaNorm,
-              seed: Math.random() * 100
-            });
-          }
-        }
-      }
-
-      // 4) Luminance-weighted 3D morph target points
       const candidates = [];
       let totalWeight = 0;
       for (let y = 0; y < sampleH; y += 2) {
         for (let x = 0; x < sampleW; x += 2) {
           const lum = sData[(y * sampleW + x) * 4 + 3] / 255;
-          if (lum > 0.15) {
+          if (lum > 0.14) {
             const weight = lum * lum;
             totalWeight += weight;
             candidates.push({
@@ -573,53 +588,122 @@
         }
         const c = candidates[lo];
         targets.push({
-          nx: c.nx + (Math.random() - 0.5) * 0.014,
-          ny: c.ny + (Math.random() - 0.5) * 0.014,
+          nx: c.nx + (Math.random() - 0.5) * 0.012,
+          ny: c.ny + (Math.random() - 0.5) * 0.012,
           lum: c.lum
         });
+      }
+
+      // Small shimmer point set (only ~60 highlights for subtle living sparkle)
+      const shimmerCells = [];
+      const shimmerGlyphs = "ЯтебялюблюIloveyou·";
+      for (let i = 0; i < 65 && candidates.length > 0; i++) {
+        const c = candidates[Math.floor(Math.random() * candidates.length)];
+        if (c.lum > 0.58) {
+          shimmerCells.push({
+            x: (c.nx + 0.5) * outW,
+            y: (c.ny + 0.5) * outH,
+            ch: shimmerGlyphs[i % shimmerGlyphs.length],
+            seed: Math.random() * 100
+          });
+        }
       }
 
       return {
         outW,
         outH,
+        monoPlate,
+        warmPlate,
+        textMask,
+        sData,
+        sampleW,
+        sampleH,
         wordsCanvas,
-        stardustCanvas,
-        warmthCanvas,
+        warmthCanvas: null,   // built lazily on click
+        stardustCanvas: null, // built lazily on click
         shimmerCells,
         targets
       };
     }
 
+    composeTextPortrait(outW, outH, plate, textMask, baseOpacity) {
+      const out = document.createElement("canvas");
+      out.width = outW;
+      out.height = outH;
+      const ctx = out.getContext("2d");
+
+      // Clean sharpened photographic tonal foundation so facial features are unmistakable
+      ctx.globalAlpha = baseOpacity;
+      ctx.drawImage(plate, 0, 0);
+
+      // Crisp micro-text masked by the exact sharpened photograph
+      const masked = document.createElement("canvas");
+      masked.width = outW;
+      masked.height = outH;
+      const mctx = masked.getContext("2d");
+      mctx.drawImage(textMask, 0, 0);
+      mctx.globalCompositeOperation = "source-in";
+      mctx.drawImage(plate, 0, 0);
+
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "screen";
+      ctx.drawImage(masked, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
+      return out;
+    }
+
+    getLayerForStyle(entry, style) {
+      if (style === "warmth") {
+        if (!entry.warmthCanvas) {
+          entry.warmthCanvas = this.composeTextPortrait(entry.outW, entry.outH, entry.warmPlate, entry.textMask, 0.52);
+        }
+        return entry.warmthCanvas;
+      }
+      if (style === "stardust") {
+        if (!entry.stardustCanvas) {
+          const { outW, outH, monoPlate, sData, sampleW, sampleH } = entry;
+          const c = document.createElement("canvas");
+          c.width = outW;
+          c.height = outH;
+          const dctx = c.getContext("2d");
+
+          dctx.globalAlpha = 0.32;
+          dctx.drawImage(monoPlate, 0, 0);
+          dctx.globalAlpha = 1;
+
+          const cell = 6.0;
+          for (let py = cell; py < outH - cell; py += cell) {
+            const syIdx = clamp(Math.floor((py / outH) * sampleH), 0, sampleH - 1);
+            for (let px = cell; px < outW - cell; px += cell) {
+              const sxIdx = clamp(Math.floor((px / outW) * sampleW), 0, sampleW - 1);
+              const alphaNorm = sData[(syIdx * sampleW + sxIdx) * 4 + 3] / 255;
+              if (alphaNorm < 0.06) continue;
+              const rad = Math.max(0.45, Math.pow(alphaNorm, 0.88) * (cell * 0.42));
+              dctx.fillStyle = alphaNorm > 0.65
+                ? `rgba(248, 234, 206, ${clamp(alphaNorm * 1.04, 0.12, 0.98).toFixed(2)})`
+                : `rgba(224, 230, 244, ${clamp(alphaNorm * 0.95, 0.10, 0.95).toFixed(2)})`;
+              dctx.beginPath();
+              dctx.arc(px, py, rad, 0, Math.PI * 2);
+              dctx.fill();
+            }
+          }
+          entry.stardustCanvas = c;
+        }
+        return entry.stardustCanvas;
+      }
+      return entry.wordsCanvas;
+    }
+
     assignTargets(targets) {
-      const box = this.getPortraitBox();
+      const box = this.portraitBox;
       for (let i = 0; i < this.particles.length; i++) {
         const p = this.particles[i];
         const t = targets[i % targets.length];
         p.tx = t.nx * box.w;
         p.ty = t.ny * box.h;
-        p.tz = (Math.random() - 0.5) * 18;
+        p.tz = (Math.random() - 0.5) * 16;
         p.tBright = t.lum;
       }
-    }
-
-    getPortraitBox() {
-      const topPad = 56;
-      const bottomPad = 92;
-      const availW = Math.max(240, this.width - 24);
-      const availH = Math.max(260, this.height - topPad - bottomPad);
-      const ratio = 780 / 840;
-      let w = Math.min(availW, 470);
-      let h = w / ratio;
-      if (h > availH) {
-        h = availH;
-        w = h * ratio;
-      }
-      return {
-        w,
-        h,
-        cx: this.width / 2,
-        cy: topPad + (availH - h) / 2 + h / 2 - 8
-      };
     }
 
     async morphToPortrait() {
@@ -630,7 +714,7 @@
 
       this.state = "morphing";
       this.transStart = performance.now();
-      this.transDuration = REDUCED_MOTION ? 450 : 2850;
+      this.transDuration = REDUCED_MOTION ? 420 : 2650;
       this.startRotX = this.rotX;
       this.startRotY = this.rotY;
       this.startZoom = this.zoom;
@@ -644,7 +728,7 @@
       if (this.state === "galaxy" || this.state === "returning") return;
       this.state = "returning";
       this.transStart = performance.now();
-      this.transDuration = REDUCED_MOTION ? 350 : 1500;
+      this.transDuration = REDUCED_MOTION ? 320 : 1400;
       this.targetTiltX = 0;
       this.targetTiltY = 0;
       if (this.callbacks.onReturnStart) this.callbacks.onReturnStart();
@@ -657,7 +741,6 @@
       const entry = await this.ensurePhotoProcessed(photo);
 
       if (this.state === "portrait" || this.state === "switching") {
-        // Save current positions for scatter-and-condense transition
         for (let i = 0; i < this.particles.length; i++) {
           const p = this.particles[i];
           p.sx = p.tx;
@@ -667,7 +750,7 @@
         this.assignTargets(entry.targets);
         this.state = "switching";
         this.transStart = performance.now();
-        this.transDuration = REDUCED_MOTION ? 300 : 1150;
+        this.transDuration = REDUCED_MOTION ? 280 : 1050;
       } else {
         this.assignTargets(entry.targets);
       }
@@ -675,6 +758,7 @@
 
     setPortraitStyle(style) {
       this.portraitStyle = style;
+      this.lastIdleFrame = 0; // force immediate redraw
     }
 
     addCustomPhoto(dataUrl, label) {
@@ -687,8 +771,8 @@
         focusX: 0.5,
         focusY: 0.45,
         zoom: 1.0,
-        contrast: 1.24,
-        gamma: 0.94
+        contrast: 1.16,
+        gamma: 0.86
       };
       this.config.photos.push(newPhoto);
       return this.config.photos.length - 1;
@@ -719,10 +803,9 @@
 
       el.addEventListener("pointermove", (e) => {
         if (!this.activePointers.has(e.pointerId)) {
-          // Subtle hover tilt on desktop in portrait mode
           if (this.state === "portrait" && e.pointerType === "mouse" && !REDUCED_MOTION) {
-            this.targetTiltY = ((e.clientX / this.width) - 0.5) * 0.22;
-            this.targetTiltX = ((e.clientY / this.height) - 0.5) * -0.16;
+            this.targetTiltY = ((e.clientX / this.width) - 0.5) * 0.18;
+            this.targetTiltX = ((e.clientY / this.height) - 0.5) * -0.14;
           }
           return;
         }
@@ -732,8 +815,7 @@
           const pts = [...this.activePointers.values()];
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           if (this.pinchDist > 0 && this.state === "galaxy") {
-            const scaleDelta = dist / this.pinchDist;
-            this.targetZoom = clamp(this.targetZoom * scaleDelta, 0.58, 2.5);
+            this.targetZoom = clamp(this.targetZoom * (dist / this.pinchDist), 0.58, 2.5);
           }
           this.pinchDist = dist;
           return;
@@ -750,8 +832,8 @@
           this.velY = dx * 0.0036;
           this.velX = dy * 0.0025;
         } else if (this.state === "portrait") {
-          this.targetTiltY = clamp(this.targetTiltY + dx * 0.003, -0.28, 0.28);
-          this.targetTiltX = clamp(this.targetTiltX - dy * 0.003, -0.22, 0.22);
+          this.targetTiltY = clamp(this.targetTiltY + dx * 0.0028, -0.24, 0.24);
+          this.targetTiltX = clamp(this.targetTiltX - dy * 0.0028, -0.18, 0.18);
         }
       });
 
@@ -779,8 +861,7 @@
       el.addEventListener("wheel", (e) => {
         if (this.state !== "galaxy") return;
         e.preventDefault();
-        const factor = e.deltaY > 0 ? 0.92 : 1.09;
-        this.targetZoom = clamp(this.targetZoom * factor, 0.58, 2.6);
+        this.targetZoom = clamp(this.targetZoom * (e.deltaY > 0 ? 0.92 : 1.09), 0.58, 2.6);
       }, { passive: false });
     }
 
@@ -793,7 +874,6 @@
       const fov = Math.min(this.width, this.height) * 0.98;
       const baseDist = 560;
 
-      // Update camera physics
       if (this.state === "galaxy") {
         if (!this.dragging) {
           this.rotY += this.velY;
@@ -803,15 +883,12 @@
         }
         this.zoom = lerp(this.zoom, this.targetZoom, 0.10);
         this.drawGalaxyCore(ctx, cx, cy, this.zoom, 1.0);
-        this.drawGalaxyParticles(ctx, cx, cy, fov, baseDist, this.rotX, this.rotY, this.zoom, 1.0, 0);
+        this.drawGalaxyParticles(ctx, cx, cy, fov, baseDist, this.rotX, this.rotY, this.zoom, 1.0);
         return;
       }
 
       if (this.state === "morphing") {
         const rawT = clamp((now - this.transStart) / this.transDuration, 0, 1);
-
-        // Phase 1 (0..0.34): dramatic spin & edge-on flip (like 00:52-00:53 in reference video)
-        // Phase 2 (0.34..0.95): particles launch into portrait targets & high-res portrait condenses
         const flipT = easeInOutCubic(clamp(rawT / 0.42, 0, 1));
         const curRotX = lerp(this.startRotX, 0, flipT);
         const curRotY = lerp(this.startRotY, this.startRotY + Math.PI * 1.5, flipT);
@@ -823,11 +900,11 @@
         }
 
         const morphPhase = clamp((rawT - 0.30) / 0.64, 0, 1);
-        const portraitAlpha = easeOutQuart(clamp((rawT - 0.52) / 0.45, 0, 1));
-        const particleFade = 1 - easeInOutCubic(clamp((rawT - 0.72) / 0.28, 0, 1)) * 0.86;
+        const portraitAlpha = easeOutQuart(clamp((rawT - 0.50) / 0.46, 0, 1));
+        const particleFade = 1 - easeInOutCubic(clamp((rawT - 0.72) / 0.28, 0, 1)) * 0.88;
 
         if (portraitAlpha > 0.01) {
-          this.drawPortraitLayer(ctx, portraitAlpha, now, lerp(0.92, 1.0, portraitAlpha));
+          this.drawPortraitLayer(ctx, portraitAlpha, now, lerp(0.93, 1.0, portraitAlpha));
         }
 
         this.drawMorphParticles(ctx, cx, cy, fov, baseDist, curRotX, curRotY, curZoom, morphPhase, particleFade);
@@ -841,7 +918,7 @@
 
       if (this.state === "switching") {
         const rawT = clamp((now - this.transStart) / this.transDuration, 0, 1);
-        const scatter = Math.sin(rawT * Math.PI); // 0 -> 1 -> 0 swirl
+        const scatter = Math.sin(rawT * Math.PI);
         const portraitAlpha = rawT < 0.45
           ? 1 - easeInOutCubic(rawT / 0.45)
           : easeOutQuart((rawT - 0.45) / 0.55);
@@ -885,15 +962,15 @@
         return;
       }
 
-      // Steady portrait state with subtle interactive 3D tilt + living word shimmer
-      this.tiltX = lerp(this.tiltX, this.targetTiltX, 0.08);
-      this.tiltY = lerp(this.tiltY, this.targetTiltY, 0.08);
+      // Steady portrait state
+      this.tiltX = lerp(this.tiltX, this.targetTiltX, 0.10);
+      this.tiltY = lerp(this.tiltY, this.targetTiltY, 0.10);
       this.drawPortraitLayer(ctx, 1.0, now, 1.0);
       this.drawAmbientPortraitWords(ctx, now);
     }
 
     drawGalaxyCore(ctx, cx, cy, zoom, alpha) {
-      const radius = 155 * zoom;
+      const radius = 148 * zoom;
       const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, radius);
       g.addColorStop(0, `rgba(255, 248, 232, ${(0.88 * alpha).toFixed(3)})`);
       g.addColorStop(0.18, `rgba(240, 224, 192, ${(0.46 * alpha).toFixed(3)})`);
@@ -914,41 +991,49 @@
       const sinY = Math.sin(rotY);
       const cosX = Math.cos(rotX);
       const sinX = Math.sin(rotX);
+      const camOffset = baseDist / zoom;
+      const maxW = this.width + 110;
+      const maxH = this.height + 55;
 
-      const projected = [];
+      let count = 0;
       for (let i = 0; i < this.particles.length; i++) {
         const p = this.particles[i];
-        // Rotate Y then X
         const x1 = p.gx * cosY - p.gz * sinY;
         const z1 = p.gx * sinY + p.gz * cosY;
         const y2 = p.gy * cosX - z1 * sinX;
         const z2 = p.gy * sinX + z1 * cosX;
 
-        const camZ = baseDist / zoom + z2;
+        const camZ = camOffset + z2;
         if (camZ < 45) continue;
 
-        const scale = (fov / camZ) * p.baseScale;
-        const sx = cx + (x1 * fov) / camZ;
-        const sy = cy + (y2 * fov) / camZ;
-        if (sx < -120 || sx > this.width + 120 || sy < -60 || sy > this.height + 60) continue;
+        const invZ = fov / camZ;
+        const sx = cx + x1 * invZ;
+        const sy = cy + y2 * invZ;
+        if (sx < -110 || sx > maxW || sy < -55 || sy > maxH) continue;
 
-        const depthFade = clamp(1 - (camZ - 140) / 860, 0.14, 1);
-        projected.push({
-          sx, sy, z: camZ, scale,
-          alpha: p.baseAlpha * depthFade * globalAlpha,
-          sprite: this.sprites[p.spriteIndex]
-        });
+        const slot = this.projPool[count++];
+        slot.sx = sx;
+        slot.sy = sy;
+        slot.z = camZ;
+        slot.scale = invZ * p.baseScale;
+        slot.alpha = p.baseAlpha * clamp(1 - (camZ - 140) / 860, 0.14, 1) * globalAlpha;
+        slot.spriteIndex = p.spriteIndex;
       }
 
-      projected.sort((a, b) => b.z - a.z);
+      // Fast partial view sort (only visible count)
+      const view = this.projPool.slice(0, count);
+      view.sort((a, b) => b.z - a.z);
 
-      for (let i = 0; i < projected.length; i++) {
-        const item = projected[i];
-        const dw = item.sprite.w * item.scale;
-        const dh = item.sprite.h * item.scale;
+      const atlas = this.atlasCanvas;
+      const rects = this.spriteRects;
+      for (let i = 0; i < count; i++) {
+        const item = view[i];
+        const r = rects[item.spriteIndex];
+        const dw = r.w * item.scale;
         if (dw < 4) continue;
+        const dh = r.h * item.scale;
         ctx.globalAlpha = item.alpha;
-        ctx.drawImage(item.sprite.canvas, item.sx - dw / 2, item.sy - dh / 2, dw, dh);
+        ctx.drawImage(atlas, r.x, r.y, r.w, r.h, item.sx - dw * 0.5, item.sy - dh * 0.5, dw, dh);
       }
       ctx.globalAlpha = 1;
     }
@@ -958,68 +1043,68 @@
       const sinY = Math.sin(rotY);
       const cosX = Math.cos(rotX);
       const sinX = Math.sin(rotX);
-      const box = this.getPortraitBox();
+      const camOffset = baseDist / zoom;
+      const box = this.portraitBox;
+      const atlas = this.atlasCanvas;
+      const rects = this.spriteRects;
 
       for (let i = 0; i < this.particles.length; i++) {
         const p = this.particles[i];
-        // Galaxy 3D position at current flip angle
         const x1 = p.gx * cosY - p.gz * sinY;
         const z1 = p.gx * sinY + p.gz * cosY;
         const y2 = p.gy * cosX - z1 * sinX;
         const z2 = p.gy * sinX + z1 * cosX;
 
-        const camZ = baseDist / zoom + z2;
+        const camZ = camOffset + z2;
         if (camZ < 45) continue;
 
-        const gsx = cx + (x1 * fov) / camZ;
-        const gsy = cy + (y2 * fov) / camZ;
-        const gScale = (fov / camZ) * p.baseScale;
+        const invZ = fov / camZ;
+        const gsx = cx + x1 * invZ;
+        const gsy = cy + y2 * invZ;
+        const gScale = invZ * p.baseScale;
 
-        // Per-particle staggered ease into portrait target
         const localT = clamp((morphPhase - p.delay) / (1 - p.delay), 0, 1);
         const e = easeInOutCubic(localT);
 
-        // Target screen coordinates on portrait
         const tsx = box.cx + p.tx;
         const tsy = box.cy + p.ty;
-        const tScale = 0.22 + p.tBright * 0.14;
+        const tScale = 0.21 + p.tBright * 0.12;
 
-        // Curved orbital arc while flying
         const arc = Math.sin(e * Math.PI) * p.arcAmp * p.arcSign;
-        const sx = lerp(gsx, tsx, e) + arc * 0.45;
-        const sy = lerp(gsy, tsy, e) - Math.abs(arc) * 0.22;
+        const sx = lerp(gsx, tsx, e) + arc * 0.42;
+        const sy = lerp(gsy, tsy, e) - Math.abs(arc) * 0.20;
         const scale = lerp(gScale, tScale, e);
 
-        const sprite = this.sprites[p.spriteIndex];
-        const dw = sprite.w * scale;
-        const dh = sprite.h * scale;
-        const alpha = lerp(p.baseAlpha, p.tBright * 0.72, e) * fadeAlpha;
-        if (alpha < 0.02 || dw < 3) continue;
+        const r = rects[p.spriteIndex];
+        const dw = r.w * scale;
+        const alpha = lerp(p.baseAlpha, p.tBright * 0.7, e) * fadeAlpha;
+        if (alpha < 0.025 || dw < 3) continue;
+        const dh = r.h * scale;
 
         ctx.globalAlpha = alpha;
-        ctx.drawImage(sprite.canvas, sx - dw / 2, sy - dh / 2, dw, dh);
+        ctx.drawImage(atlas, r.x, r.y, r.w, r.h, sx - dw * 0.5, sy - dh * 0.5, dw, dh);
       }
       ctx.globalAlpha = 1;
     }
 
     drawSwitchParticles(ctx, rawT, scatter) {
-      const box = this.getPortraitBox();
+      const box = this.portraitBox;
       const e = easeInOutCubic(rawT);
       const fade = Math.sin(rawT * Math.PI) * 0.85 + 0.12;
+      const atlas = this.atlasCanvas;
+      const rects = this.spriteRects;
 
       for (let i = 0; i < this.particles.length; i += 2) {
         const p = this.particles[i];
         const angle = p.seed + rawT * 4.2;
-        const ox = Math.cos(angle) * scatter * 110;
-        const oy = Math.sin(angle) * scatter * 75;
-        const sx = box.cx + lerp(p.sx, p.tx, e) + ox;
-        const sy = box.cy + lerp(p.sy, p.ty, e) + oy;
-        const sprite = this.sprites[p.spriteIndex];
-        const scale = 0.24 + scatter * 0.18;
-        const dw = sprite.w * scale;
-        const dh = sprite.h * scale;
+        const sx = box.cx + lerp(p.sx, p.tx, e) + Math.cos(angle) * scatter * 100;
+        const sy = box.cy + lerp(p.sy, p.ty, e) + Math.sin(angle) * scatter * 70;
+        const r = rects[p.spriteIndex];
+        const scale = 0.24 + scatter * 0.16;
+        const dw = r.w * scale;
+        const dh = r.h * scale;
         ctx.globalAlpha = clamp(fade * (0.35 + p.tBright * 0.65), 0.02, 0.9);
-        ctx.drawImage(sprite.canvas, sx - dw / 2, sy - dh / 2, dw, dh);
+        ctx.drawImage(atlas, r.x, r.y, r.w, r.h, sx - dw * 0.5, sy - dh * 0.5, dw, dh);
       }
       ctx.globalAlpha = 1;
     }
@@ -1028,48 +1113,37 @@
       const processed = this.getCurrentProcessed();
       if (!processed) return;
 
-      const box = this.getPortraitBox();
-      const layer = this.portraitStyle === "stardust"
-        ? processed.stardustCanvas
-        : this.portraitStyle === "warmth"
-          ? processed.warmthCanvas
-          : processed.wordsCanvas;
+      const box = this.portraitBox;
+      const layer = this.getLayerForStyle(processed, this.portraitStyle);
 
       ctx.save();
       ctx.translate(box.cx, box.cy);
-      // Subtle 3D perspective skew/scale on pointer tilt
-      const tiltScaleX = (1 - Math.abs(this.tiltY) * 0.12) * scaleBoost;
-      const tiltScaleY = (1 - Math.abs(this.tiltX) * 0.08) * scaleBoost;
-      ctx.transform(tiltScaleX, this.tiltX * 0.09, this.tiltY * 0.09, tiltScaleY, this.tiltY * 18, -this.tiltX * 14);
+      const tiltScaleX = (1 - Math.abs(this.tiltY) * 0.10) * scaleBoost;
+      const tiltScaleY = (1 - Math.abs(this.tiltX) * 0.07) * scaleBoost;
+      ctx.transform(tiltScaleX, this.tiltX * 0.08, this.tiltY * 0.08, tiltScaleY, this.tiltY * 14, -this.tiltX * 11);
       ctx.globalAlpha = alpha;
-      ctx.drawImage(layer, -box.w / 2, -box.h / 2, box.w, box.h);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(layer, -box.w * 0.5, -box.h * 0.5, box.w, box.h);
 
-      // Living low-rate shimmer on a handful of cells (per unslop effects.md: 8-10 fps)
-      if (!REDUCED_MOTION && alpha > 0.8 && processed.shimmerCells.length > 0) {
-        if (now - this.lastShimmer > 110) {
+      if (!REDUCED_MOTION && alpha > 0.85 && processed.shimmerCells.length > 0) {
+        if (now - this.lastShimmer > 125) {
           this.lastShimmer = now;
           this.shimmerStep++;
         }
         const scaleX = box.w / processed.outW;
         const scaleY = box.h / processed.outH;
         const cells = processed.shimmerCells;
-        ctx.font = `500 ${Math.max(5.5, 7.8 * scaleX)}px "Manrope", sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
         for (let i = 0; i < cells.length; i++) {
           const c = cells[i];
-          const wave = Math.sin(c.seed + this.shimmerStep * 0.55);
-          if (wave > 0.82) {
-            const px = -box.w / 2 + c.x * scaleX;
-            const py = -box.h / 2 + c.y * scaleY;
-            ctx.fillStyle = `rgba(248, 232, 198, ${((wave - 0.82) * 3.8 * alpha).toFixed(3)})`;
-            if (this.portraitStyle === "stardust") {
-              ctx.beginPath();
-              ctx.arc(px, py, 2.2 * scaleX, 0, Math.PI * 2);
-              ctx.fill();
-            } else {
-              ctx.fillText(c.ch, px, py);
-            }
+          const wave = Math.sin(c.seed + this.shimmerStep * 0.5);
+          if (wave > 0.84) {
+            const px = -box.w * 0.5 + c.x * scaleX;
+            const py = -box.h * 0.5 + c.y * scaleY;
+            ctx.fillStyle = `rgba(250, 236, 206, ${((wave - 0.84) * 3.6 * alpha).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+            ctx.fill();
           }
         }
       }
@@ -1079,27 +1153,25 @@
 
     drawAmbientPortraitWords(ctx, now) {
       if (REDUCED_MOTION) return;
-      const box = this.getPortraitBox();
-      const t = now * 0.0004;
-      // Sparse quiet drifting words near outer edges so portrait stays in the same universe
-      for (let i = 0; i < 18; i++) {
-        const p = this.particles[i * 73];
-        const angle = p.seed + t * (i % 2 === 0 ? 0.5 : -0.4);
-        const rx = box.w * 0.56 + (i % 3) * 28;
-        const ry = box.h * 0.52 + (i % 4) * 18;
+      const box = this.portraitBox;
+      const t = now * 0.00035;
+      const atlas = this.atlasCanvas;
+      const rects = this.spriteRects;
+      for (let i = 0; i < 12; i++) {
+        const p = this.particles[(i * 71) % this.particles.length];
+        const angle = p.seed + t * (i % 2 === 0 ? 0.45 : -0.35);
+        const rx = box.w * 0.56 + (i % 3) * 26;
+        const ry = box.h * 0.52 + (i % 4) * 16;
         const x = box.cx + Math.cos(angle) * rx;
         const y = box.cy + Math.sin(angle) * ry;
-        const sprite = this.sprites[p.spriteIndex];
+        const r = rects[p.spriteIndex];
         const s = 0.24;
-        ctx.globalAlpha = 0.14 + 0.08 * Math.sin(t * 2 + p.seed);
-        ctx.drawImage(sprite.canvas, x - (sprite.w * s) / 2, y - (sprite.h * s) / 2, sprite.w * s, sprite.h * s);
+        ctx.globalAlpha = 0.12 + 0.06 * Math.sin(t * 2 + p.seed);
+        ctx.drawImage(atlas, r.x, r.y, r.w, r.h, x - (r.w * s) * 0.5, y - (r.h * s) * 0.5, r.w * s, r.h * s);
       }
       ctx.globalAlpha = 1;
     }
 
-    /**
-     * Generates a crisp 1080x1350 PNG postcard for download
-     */
     exportPostcard() {
       const processed = this.getCurrentProcessed();
       if (!processed) return null;
@@ -1111,7 +1183,6 @@
       c.height = H;
       const ctx = c.getContext("2d");
 
-      // Deep ink sky background
       const bg = ctx.createRadialGradient(W / 2, H * 0.42, 40, W / 2, H * 0.45, H * 0.72);
       bg.addColorStop(0, "#121726");
       bg.addColorStop(0.55, "#0b0d14");
@@ -1119,34 +1190,27 @@
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
-      // Quiet stars
-      for (let i = 0; i < 140; i++) {
+      for (let i = 0; i < 120; i++) {
         const sx = Math.random() * W;
         const sy = Math.random() * H;
-        const r = 0.7 + Math.random() * 1.4;
-        ctx.fillStyle = `rgba(232, 236, 246, ${(0.18 + Math.random() * 0.5).toFixed(2)})`;
+        const r = 0.7 + Math.random() * 1.3;
+        ctx.fillStyle = `rgba(232, 236, 246, ${(0.18 + Math.random() * 0.48).toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Hairline editorial border
       ctx.strokeStyle = "rgba(238, 240, 245, 0.12)";
       ctx.lineWidth = 1.5;
       ctx.strokeRect(48, 48, W - 96, H - 96);
 
-      // Active portrait layer
-      const layer = this.portraitStyle === "stardust"
-        ? processed.stardustCanvas
-        : this.portraitStyle === "warmth"
-          ? processed.warmthCanvas
-          : processed.wordsCanvas;
+      const layer = this.getLayerForStyle(processed, this.portraitStyle);
+      const pw = 860;
+      const ph = 924;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(layer, (W - pw) / 2, 108, pw, ph);
 
-      const pw = 840;
-      const ph = 905;
-      ctx.drawImage(layer, (W - pw) / 2, 118, pw, ph);
-
-      // Caption & date
       ctx.textAlign = "center";
       ctx.fillStyle = "#eef0f5";
       ctx.font = `400 62px "Bad Script", Georgia, serif`;
@@ -1162,11 +1226,6 @@
 
       return c.toDataURL("image/png");
     }
-  }
-
-  function smoothstep(edge0, edge1, x) {
-    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-    return t * t * (3 - 2 * t);
   }
 
   window.SkyField = SkyField;

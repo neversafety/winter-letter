@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#07080d">
+  <title>Тебе письмо</title>
+  <meta name="description" content="Персональное зимнее письмо и 3D-галактика признаний.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bad+Script&family=Cormorant+Garamond:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Единый звёздный фон -->
+  <canvas id="sky-canvas" aria-hidden="true"></canvas>
+
+  <!-- Верхняя тихая панель: звук и быстрый возврат/индикатор -->
+  <header class="topbar" aria-label="Управление">
+    <div class="topbar-left">
+      <button id="btn-back" class="icon-btn" type="button" hidden aria-label="Вернуться к письму">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+        <span class="icon-btn-label">К письму</span>
+      </button>
+    </div>
+
+    <div class="topbar-right">
+      <button id="btn-sound" class="icon-btn" type="button" aria-pressed="false" aria-label="Включить атмосферный звук">
+        <svg class="icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+          <path d="M22 9l-6 6" />
+          <path d="M16 9l6 6" />
+        </svg>
+        <svg class="icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+        <span class="icon-btn-label" id="sound-label">Звук</span>
+      </button>
+
+      <button id="btn-edit-open" class="icon-btn" type="button" hidden aria-label="Настроить открытку">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+        </svg>
+        <span class="icon-btn-label">Настроить</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <!-- СЦЕНА 1: КОД ДОСТУПА -->
+    <section id="stage-pin" class="stage stage--active" aria-labelledby="pin-heading">
+      <div class="pin-frame">
+        <div class="pin-meta">
+          <span class="mono-tag" id="pin-date-tag">31 · 12 · 2026</span>
+          <span class="hairline-rule" aria-hidden="true"></span>
+        </div>
+
+        <h1 class="display-title pin-title" id="pin-heading">Это письмо закрыто кодом</h1>
+        <p class="pin-hint" id="pin-hint">Какой год мы встречаем вместе</p>
+
+        <div class="pin-dots" id="pin-dots" role="status" aria-live="polite" aria-label="Введено цифр: 0 из 4">
+          <span class="pin-dot"></span>
+          <span class="pin-dot"></span>
+          <span class="pin-dot"></span>
+          <span class="pin-dot"></span>
+        </div>
+
+        <p class="pin-status" id="pin-status" aria-live="polite">&nbsp;</p>
+
+        <div class="keypad" role="group" aria-label="Цифровая клавиатура">
+          <button type="button" class="key" data-digit="1">1</button>
+          <button type="button" class="key" data-digit="2">2</button>
+          <button type="button" class="key" data-digit="3">3</button>
+          <button type="button" class="key" data-digit="4">4</button>
+          <button type="button" class="key" data-digit="5">5</button>
+          <button type="button" class="key" data-digit="6">6</button>
+          <button type="button" class="key" data-digit="7">7</button>
+          <button type="button" class="key" data-digit="8">8</button>
+          <button type="button" class="key" data-digit="9">9</button>
+          <span class="key-spacer" aria-hidden="true"></span>
+          <button type="button" class="key" data-digit="0">0</button>
+          <button type="button" class="key key--action" id="key-backspace" aria-label="Стереть цифру">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" />
+              <line x1="18" y1="9" x2="12" y2="15" />
+              <line x1="12" y1="9" x2="18" y2="15" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- СЦЕНА 2: ИНТРО-ТИТР -->
+    <section id="stage-intro" class="stage" aria-hidden="true">
+      <div class="intro-block">
+        <p class="intro-name" id="intro-name"></p>
+        <h2 class="display-title intro-title">Тебе письмо</h2>
+      </div>
+    </section>
+
+    <!-- СЦЕНА 3: ЗАПЕЧАТАННЫЙ КОНВЕРТ -->
+    <section id="stage-envelope" class="stage" aria-hidden="true">
+      <div class="envelope-wrap">
+        <button id="envelope-trigger" class="envelope-btn" type="button" aria-label="Открыть конверт">
+          <div class="envelope" id="envelope-object">
+            <!-- Выезжающий лист внутри -->
+            <div class="envelope-letter-preview" aria-hidden="true">
+              <span class="preview-line preview-line--short"></span>
+              <span class="preview-line"></span>
+              <span class="preview-line"></span>
+              <span class="preview-line preview-line--mid"></span>
+            </div>
+
+            <!-- Карман конверта -->
+            <div class="envelope-pocket" aria-hidden="true">
+              <svg class="envelope-svg" viewBox="0 0 360 236" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="paperBase" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#f7f4ee" />
+                    <stop offset="100%" stop-color="#eae3d6" />
+                  </linearGradient>
+                  <linearGradient id="paperShade" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#ebe4d8" />
+                    <stop offset="100%" stop-color="#ded6c7" />
+                  </linearGradient>
+                </defs>
+                <rect x="0" y="0" width="360" height="236" rx="10" fill="url(#paperBase)" />
+                <polygon points="0,0 180,124 0,236" fill="#eee8dc" />
+                <polygon points="360,0 180,124 360,236" fill="#e6dfd2" />
+                <polygon points="0,236 180,114 360,236" fill="url(#paperShade)" />
+                <polyline points="0,236 180,114 360,236" fill="none" stroke="rgba(31,27,22,0.10)" stroke-width="1" />
+                <polyline points="0,0 180,124 360,0" fill="none" stroke="rgba(31,27,22,0.08)" stroke-width="1" />
+              </svg>
+
+              <!-- Рукописная подпись на конверте -->
+              <span class="envelope-recipient" id="envelope-recipient">для тебя</span>
+
+              <!-- Почтовый штемпель -->
+              <div class="postmark">
+                <span class="postmark-top" id="postmark-top">ЗИМА · 2026</span>
+                <span class="postmark-rule"></span>
+                <span class="postmark-bottom" id="postmark-bottom">ЛИЧНО</span>
+              </div>
+            </div>
+
+            <!-- Верхний клапан конверта -->
+            <div class="envelope-flap" aria-hidden="true">
+              <svg viewBox="0 0 360 132" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="flapGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#faf7f1" />
+                    <stop offset="100%" stop-color="#ece5d9" />
+                  </linearGradient>
+                </defs>
+                <path d="M0,10 Q0,0 10,0 L350,0 Q360,0 360,10 L186,124 Q180,128 174,124 Z" fill="url(#flapGrad)" stroke="rgba(31,27,22,0.10)" stroke-width="1" />
+              </svg>
+            </div>
+
+            <!-- Сургучная печать бордо -->
+            <div class="wax-seal" id="wax-seal" aria-hidden="true">
+              <span class="wax-seal-ring"></span>
+              <span class="wax-seal-monogram" id="wax-monogram">Н</span>
+              <svg class="wax-crack" viewBox="0 0 64 64" fill="none">
+                <path d="M32 6 L28 24 L36 36 L26 58" stroke="#dfb976" stroke-width="1.5" stroke-linecap="round" />
+                <path d="M28 24 L11 30" stroke="#dfb976" stroke-width="1.2" stroke-linecap="round" />
+                <path d="M36 36 L53 41" stroke="#dfb976" stroke-width="1.2" stroke-linecap="round" />
+              </svg>
+            </div>
+          </div>
+        </button>
+
+        <p class="envelope-caption" id="envelope-caption">Нажми на печать, чтобы открыть</p>
+      </div>
+    </section>
+
+    <!-- СЦЕНА 4: ПИСЬМО НА БУМАГЕ -->
+    <section id="stage-letter" class="stage" aria-hidden="true" aria-labelledby="letter-title">
+      <div class="letter-container">
+        <article class="paper-sheet" id="paper-sheet">
+          <div class="paper-fold" aria-hidden="true"></div>
+
+          <header class="paper-header">
+            <span class="paper-eyebrow" id="letter-eyebrow">лично для тебя</span>
+            <span class="paper-date" id="letter-date">31 · 12 · 2026</span>
+          </header>
+
+          <h2 class="paper-title" id="letter-title">Пока год не закончился</h2>
+
+          <div class="paper-body" id="letter-body"></div>
+
+          <footer class="paper-footer">
+            <button type="button" class="text-link-btn" id="btn-skip-typing" hidden>Показать целиком</button>
+            <span class="paper-signature" id="letter-signature">— твой</span>
+          </footer>
+        </article>
+
+        <div class="letter-actions">
+          <button id="btn-to-galaxy" class="btn-primary" type="button">
+            <span id="letter-action-label">Открыть ответ</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14" />
+              <path d="M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- СЦЕНА 5: 3D-ГАЛАКТИКА → ПОРТРЕТ ИЗ СЛОВ -->
+    <section id="stage-galaxy" class="stage stage--galaxy" aria-hidden="true" aria-label="3D-галактика и портрет">
+      <div class="galaxy-viewport">
+        <canvas id="galaxy-canvas"></canvas>
+
+        <!-- Подпись портрета (появляется после сборки) -->
+        <div class="portrait-caption" id="portrait-caption" aria-live="polite">
+          <h2 class="portrait-title" id="finale-title">Я люблю тебя</h2>
+          <p class="portrait-subtitle" id="finale-subtitle">на всех языках, которые знаю — и просто так</p>
+        </div>
+      </div>
+
+      <!-- Нижняя панель управления сценой -->
+      <div class="galaxy-controls">
+        <!-- Блок режима ГАЛАКТИКА -->
+        <div class="control-group" id="controls-galaxy">
+          <p class="orbit-hint">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <ellipse cx="12" cy="12" rx="9" ry="3.6" />
+            </svg>
+            <span>Покрути галактику пальцем или мышкой</span>
+          </p>
+          <button id="btn-morph-portrait" class="btn-primary btn-primary--wide" type="button">
+            <span>Собрать портрет</span>
+          </button>
+        </div>
+
+        <!-- Блок режима ПОРТРЕТ (разнообразность: выбор фото + 3 стиля + галактика) -->
+        <div class="control-group control-group--portrait" id="controls-portrait" hidden>
+          <div class="variety-bar">
+            <div class="segmented" id="photo-switcher" role="tablist" aria-label="Выбор фотографии"></div>
+            <div class="segmented" id="mode-switcher" role="tablist" aria-label="Стиль портрета">
+              <button type="button" class="seg-btn seg-btn--active" data-mode="words" role="tab" aria-selected="true">Из слов</button>
+              <button type="button" class="seg-btn" data-mode="stardust" role="tab" aria-selected="false">Звёздная пыль</button>
+              <button type="button" class="seg-btn" data-mode="warmth" role="tab" aria-selected="false">Тёплый свет</button>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button id="btn-return-galaxy" class="btn-secondary" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>Галактика</span>
+            </button>
+            <button id="btn-save-card" class="btn-primary" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Сохранить</span>
+            </button>
+            <button id="btn-share" class="btn-secondary" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="18" cy="5" r="3" />
+                <circle cx="6" cy="12" r="3" />
+                <circle cx="18" cy="19" r="3" />
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+              </svg>
+              <span>Поделиться</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Ненавязчивая панель настройки (доступна по ?edit=1) -->
+  <aside id="editor-drawer" class="drawer" hidden aria-label="Настройка открытки">
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <h2 class="drawer-title">Настройка открытки</h2>
+        <button id="btn-edit-close" class="icon-btn" type="button" aria-label="Закрыть панель">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="editor-form" class="drawer-form">
+        <label class="field">
+          <span>Имя получателя (необязательно)</span>
+          <input type="text" id="ed-name" placeholder="Например, Алина">
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>PIN-код (4 цифры)</span>
+            <input type="text" id="ed-pin" maxlength="4" pattern="[0-9]{4}">
+          </label>
+          <label class="field">
+            <span>Буква на печати</span>
+            <input type="text" id="ed-monogram" maxlength="2">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Подсказка к коду</span>
+          <input type="text" id="ed-hint">
+        </label>
+
+        <label class="field">
+          <span>Заголовок письма</span>
+          <input type="text" id="ed-title">
+        </label>
+
+        <label class="field">
+          <span>Текст письма (абзацы через пустую строку)</span>
+          <textarea id="ed-body" rows="7"></textarea>
+        </label>
+
+        <label class="field">
+          <span>Подпись</span>
+          <input type="text" id="ed-signature">
+        </label>
+
+        <label class="field">
+          <span>Добавить своё фото в финал</span>
+          <input type="file" id="ed-photo-file" accept="image/*">
+        </label>
+
+        <div class="drawer-actions">
+          <button type="submit" class="btn-primary">Применить</button>
+          <button type="button" id="btn-jump-galaxy" class="btn-secondary">Сразу к галактике</button>
+        </div>
+      </form>
+    </div>
+  </aside>
+
+  <!-- Уведомление -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="photos-data.js"></script>
+  <script src="config.js"></script>
+  <script src="galaxy.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,597 @@
+/* ==========================================================================
+   Main Application Controller
+   5-stage narrative: PIN -> Intro -> Sealed Envelope -> Letter -> 3D Galaxy/Portrait
+   ========================================================================== */
+(function () {
+  const cfg = window.LETTER_CONFIG;
+  const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Initialize deep sky background
+  new window.SkyField(document.getElementById("sky-canvas"));
+
+  // Stage elements
+  const stages = {
+    pin: document.getElementById("stage-pin"),
+    intro: document.getElementById("stage-intro"),
+    envelope: document.getElementById("stage-envelope"),
+    letter: document.getElementById("stage-letter"),
+    galaxy: document.getElementById("stage-galaxy")
+  };
+
+  let currentStage = "pin";
+  let enteredPin = "";
+  let pinLocked = false;
+  let letterRevealTimers = [];
+  let letterFullyShown = false;
+
+  // Topbar controls
+  const btnBack = document.getElementById("btn-back");
+  const btnSound = document.getElementById("btn-sound");
+  const soundLabel = document.getElementById("sound-label");
+  const iconSoundOff = btnSound.querySelector(".icon-sound-off");
+  const iconSoundOn = btnSound.querySelector(".icon-sound-on");
+  const btnEditOpen = document.getElementById("btn-edit-open");
+
+  // PIN elements
+  const pinDateTag = document.getElementById("pin-date-tag");
+  const pinHeading = document.getElementById("pin-heading");
+  const pinHint = document.getElementById("pin-hint");
+  const pinDotsWrap = document.getElementById("pin-dots");
+  const pinDots = [...pinDotsWrap.querySelectorAll(".pin-dot")];
+  const pinStatus = document.getElementById("pin-status");
+
+  // Intro & Envelope elements
+  const introName = document.getElementById("intro-name");
+  const envelopeTrigger = document.getElementById("envelope-trigger");
+  const envelopeObject = document.getElementById("envelope-object");
+  const envelopeRecipient = document.getElementById("envelope-recipient");
+  const waxMonogram = document.getElementById("wax-monogram");
+  const postmarkTop = document.getElementById("postmark-top");
+  const postmarkBottom = document.getElementById("postmark-bottom");
+  const envelopeCaption = document.getElementById("envelope-caption");
+
+  // Letter elements
+  const letterEyebrow = document.getElementById("letter-eyebrow");
+  const letterDate = document.getElementById("letter-date");
+  const letterTitle = document.getElementById("letter-title");
+  const letterBody = document.getElementById("letter-body");
+  const letterSignature = document.getElementById("letter-signature");
+  const letterActionLabel = document.getElementById("letter-action-label");
+  const btnSkipTyping = document.getElementById("btn-skip-typing");
+  const btnToGalaxy = document.getElementById("btn-to-galaxy");
+
+  // Galaxy & Portrait elements
+  const galaxyCanvas = document.getElementById("galaxy-canvas");
+  const portraitCaption = document.getElementById("portrait-caption");
+  const finaleTitle = document.getElementById("finale-title");
+  const finaleSubtitle = document.getElementById("finale-subtitle");
+  const controlsGalaxy = document.getElementById("controls-galaxy");
+  const controlsPortrait = document.getElementById("controls-portrait");
+  const photoSwitcher = document.getElementById("photo-switcher");
+  const modeSwitcher = document.getElementById("mode-switcher");
+  const btnMorphPortrait = document.getElementById("btn-morph-portrait");
+  const btnReturnGalaxy = document.getElementById("btn-return-galaxy");
+  const btnSaveCard = document.getElementById("btn-save-card");
+  const btnShare = document.getElementById("btn-share");
+
+  // Toast
+  const toastEl = document.getElementById("toast");
+  let toastTimer = 0;
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+    }, 2600);
+  }
+
+  /* ------------------------------------------------------------------------
+     Gentle Web Audio Ambient Winter Pad (zero external audio dependencies)
+     ------------------------------------------------------------------------ */
+  class AmbientAudio {
+    constructor() {
+      this.ctx = null;
+      this.master = null;
+      this.playing = false;
+      this.noteTimer = 0;
+      this.step = 0;
+      // Warm major-7 / add9 progression (C4, G4, B4, D5, E5, A4)
+      this.notes = [261.63, 329.63, 392.0, 493.88, 440.0, 329.63, 392.0, 523.25];
+    }
+
+    ensureContext() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return false;
+        this.ctx = new AudioCtx();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.0;
+        this.master.connect(this.ctx.destination);
+      }
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume();
+      }
+      return true;
+    }
+
+    toggle() {
+      if (!this.ensureContext()) return false;
+      this.playing = !this.playing;
+      const now = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(now);
+      this.master.gain.setTargetAtTime(this.playing ? 0.14 : 0.0, now, 0.35);
+
+      if (this.playing) {
+        this.playChime();
+        this.noteTimer = setInterval(() => this.playChime(), 2600);
+      } else {
+        clearInterval(this.noteTimer);
+      }
+      return this.playing;
+    }
+
+    playChime() {
+      if (!this.playing || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const freq = this.notes[this.step % this.notes.length];
+      this.step++;
+
+      const osc = this.ctx.createOscillator();
+      const osc2 = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      const filter = this.ctx.createBiquadFilter();
+
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      osc2.type = "triangle";
+      osc2.frequency.value = freq * 0.5;
+
+      filter.type = "lowpass";
+      filter.frequency.value = 920;
+
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.exponentialRampToValueAtTime(0.26, now + 0.45);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
+
+      osc.connect(filter);
+      osc2.connect(filter);
+      filter.connect(env);
+      env.connect(this.master);
+
+      osc.start(now);
+      osc2.start(now);
+      osc.stop(now + 3.5);
+      osc2.stop(now + 3.5);
+    }
+
+    playClick(freq = 520) {
+      if (!this.playing || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.exponentialRampToValueAtTime(0.14, now + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      osc.connect(env);
+      env.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.14);
+    }
+  }
+
+  const audio = new AmbientAudio();
+
+  btnSound.addEventListener("click", () => {
+    const on = audio.toggle();
+    btnSound.setAttribute("aria-pressed", String(on));
+    btnSound.setAttribute("aria-label", on ? "Выключить атмосферный звук" : "Включить атмосферный звук");
+    soundLabel.textContent = on ? "Звук вкл" : "Звук";
+    iconSoundOff.hidden = on;
+    iconSoundOn.hidden = !on;
+  });
+
+  /* ------------------------------------------------------------------------
+     Populate copy from config.js
+     ------------------------------------------------------------------------ */
+  function hydrateCopy() {
+    const name = (cfg.recipientName || "").trim();
+    pinDateTag.textContent = cfg.dateStamp;
+    pinHeading.textContent = cfg.pinHeading;
+    pinHint.textContent = cfg.pinHint;
+
+    introName.textContent = name ? `${name},` : "";
+    envelopeRecipient.textContent = name || cfg.envelopeHandwriting;
+    waxMonogram.textContent = name ? name[0].toUpperCase() : cfg.envelopeSealLetter;
+    postmarkTop.textContent = cfg.envelopePostmarkTop;
+    postmarkBottom.textContent = cfg.envelopePostmarkBottom;
+
+    letterEyebrow.textContent = name ? `это тебе, ${name}` : cfg.letterEyebrow;
+    letterDate.textContent = cfg.dateStamp;
+    letterTitle.textContent = cfg.letterTitle;
+    letterSignature.textContent = cfg.letterSignature;
+    letterActionLabel.textContent = cfg.letterActionLabel;
+
+    finaleTitle.textContent = name ? `${name}, ${cfg.finaleCaptionTitle.toLowerCase()}` : cfg.finaleCaptionTitle;
+    finaleSubtitle.textContent = cfg.finaleCaptionSubtitle;
+
+    renderPhotoSwitcher();
+  }
+
+  function renderPhotoSwitcher() {
+    photoSwitcher.innerHTML = "";
+    cfg.photos.forEach((p, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn" + (idx === galaxy.activePhotoIndex ? " seg-btn--active" : "");
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(idx === galaxy.activePhotoIndex));
+      btn.textContent = p.label;
+      btn.addEventListener("click", () => {
+        audio.playClick(580);
+        galaxy.switchPhoto(idx);
+        [...photoSwitcher.children].forEach((b, j) => {
+          b.classList.toggle("seg-btn--active", j === idx);
+          b.setAttribute("aria-selected", String(j === idx));
+        });
+      });
+      photoSwitcher.appendChild(btn);
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     Stage Switcher
+     ------------------------------------------------------------------------ */
+  function goToStage(name) {
+    currentStage = name;
+    Object.entries(stages).forEach(([key, el]) => {
+      const active = key === name;
+      el.classList.toggle("stage--active", active);
+      el.setAttribute("aria-hidden", String(!active));
+    });
+
+    btnBack.hidden = name !== "galaxy";
+    galaxy.setActive(name === "galaxy");
+
+    if (name === "intro") {
+      setTimeout(() => {
+        if (currentStage === "intro") goToStage("envelope");
+      }, REDUCED_MOTION ? 700 : 1850);
+    }
+
+    if (name === "letter") {
+      startLetterReveal();
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     STAGE 1: PIN Logic (Touch + Physical Keyboard)
+     ------------------------------------------------------------------------ */
+  function updatePinDots(stateClass = "") {
+    pinDots.forEach((dot, i) => {
+      dot.classList.toggle("is-filled", i < enteredPin.length);
+      dot.classList.toggle("is-error", stateClass === "error");
+    });
+    pinDotsWrap.setAttribute("aria-label", `Введено цифр: ${enteredPin.length} из 4`);
+  }
+
+  function pushDigit(digit) {
+    if (pinLocked || currentStage !== "pin") return;
+    if (enteredPin.length >= 4) return;
+    enteredPin += digit;
+    audio.playClick(440 + enteredPin.length * 45);
+    pinStatus.className = "pin-status";
+    pinStatus.innerHTML = "&nbsp;";
+    updatePinDots();
+
+    if (enteredPin.length === 4) {
+      verifyPin();
+    }
+  }
+
+  function popDigit() {
+    if (pinLocked || currentStage !== "pin" || !enteredPin.length) return;
+    enteredPin = enteredPin.slice(0, -1);
+    audio.playClick(340);
+    updatePinDots();
+  }
+
+  function verifyPin() {
+    pinLocked = true;
+    pinStatus.className = "pin-status";
+    pinStatus.textContent = "Проверяю...";
+
+    setTimeout(() => {
+      if (enteredPin === String(cfg.pin)) {
+        pinStatus.className = "pin-status is-success";
+        pinStatus.textContent = "Открыто";
+        setTimeout(() => {
+          goToStage("intro");
+        }, 420);
+      } else {
+        pinStatus.className = "pin-status is-error";
+        pinStatus.textContent = "Не тот код, попробуй ещё раз";
+        updatePinDots("error");
+        pinDotsWrap.classList.remove("is-shaking");
+        void pinDotsWrap.offsetWidth;
+        pinDotsWrap.classList.add("is-shaking");
+
+        setTimeout(() => {
+          enteredPin = "";
+          pinLocked = false;
+          updatePinDots();
+        }, 620);
+      }
+    }, 340);
+  }
+
+  document.querySelectorAll(".key[data-digit]").forEach((btn) => {
+    btn.addEventListener("click", () => pushDigit(btn.dataset.digit));
+  });
+  document.getElementById("key-backspace").addEventListener("click", popDigit);
+
+  window.addEventListener("keydown", (e) => {
+    if (currentStage !== "pin") return;
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+    if (/^[0-9]$/.test(e.key)) {
+      const btn = document.querySelector(`.key[data-digit="${e.key}"]`);
+      if (btn) {
+        btn.classList.add("is-pressed");
+        setTimeout(() => btn.classList.remove("is-pressed"), 140);
+      }
+      pushDigit(e.key);
+    } else if (e.key === "Backspace") {
+      popDigit();
+    }
+  });
+
+  /* ------------------------------------------------------------------------
+     STAGE 3: Envelope Opening Choreography
+     ------------------------------------------------------------------------ */
+  let envelopeOpened = false;
+  envelopeTrigger.addEventListener("click", () => {
+    if (envelopeOpened) return;
+    envelopeOpened = true;
+    audio.playClick(390);
+    envelopeCaption.textContent = "Открываю...";
+    envelopeObject.classList.add("is-cracking");
+
+    setTimeout(() => {
+      envelopeObject.classList.add("is-opening");
+    }, REDUCED_MOTION ? 60 : 380);
+
+    setTimeout(() => {
+      goToStage("letter");
+    }, REDUCED_MOTION ? 220 : 1280);
+  });
+
+  /* ------------------------------------------------------------------------
+     STAGE 4: Letter Progressive Paragraph Reveal
+     ------------------------------------------------------------------------ */
+  function clearLetterTimers() {
+    letterRevealTimers.forEach((id) => clearTimeout(id));
+    letterRevealTimers = [];
+  }
+
+  function startLetterReveal() {
+    clearLetterTimers();
+    letterBody.innerHTML = "";
+    letterSignature.classList.remove("is-visible");
+    letterFullyShown = false;
+
+    const nodes = cfg.letterParagraphs.map((text) => {
+      const p = document.createElement("p");
+      p.className = "letter-paragraph";
+      p.textContent = text;
+      letterBody.appendChild(p);
+      return p;
+    });
+
+    if (REDUCED_MOTION) {
+      nodes.forEach((n) => n.classList.add("is-visible"));
+      letterSignature.classList.add("is-visible");
+      btnSkipTyping.hidden = true;
+      letterFullyShown = true;
+      return;
+    }
+
+    btnSkipTyping.hidden = false;
+    nodes.forEach((node, idx) => {
+      const id = setTimeout(() => {
+        node.classList.add("is-visible");
+        if (idx === nodes.length - 1) {
+          const sigId = setTimeout(() => {
+            letterSignature.classList.add("is-visible");
+            btnSkipTyping.hidden = true;
+            letterFullyShown = true;
+          }, 360);
+          letterRevealTimers.push(sigId);
+        }
+      }, 240 + idx * 540);
+      letterRevealTimers.push(id);
+    });
+  }
+
+  btnSkipTyping.addEventListener("click", () => {
+    if (letterFullyShown) return;
+    clearLetterTimers();
+    letterBody.querySelectorAll(".letter-paragraph").forEach((p) => p.classList.add("is-visible"));
+    letterSignature.classList.add("is-visible");
+    btnSkipTyping.hidden = true;
+    letterFullyShown = true;
+  });
+
+  btnToGalaxy.addEventListener("click", () => {
+    audio.playClick(520);
+    goToStage("galaxy");
+  });
+
+  btnBack.addEventListener("click", () => {
+    audio.playClick(420);
+    goToStage("letter");
+  });
+
+  /* ------------------------------------------------------------------------
+     STAGE 5: 3D Galaxy & Typographic Portrait Controller
+     ------------------------------------------------------------------------ */
+  const galaxy = new window.GalaxyStage(galaxyCanvas, cfg, {
+    onMorphStart() {
+      controlsGalaxy.hidden = true;
+      portraitCaption.classList.remove("is-visible");
+    },
+    onMorphComplete() {
+      controlsPortrait.hidden = false;
+      portraitCaption.classList.add("is-visible");
+    },
+    onReturnStart() {
+      controlsPortrait.hidden = true;
+      portraitCaption.classList.remove("is-visible");
+    },
+    onReturnComplete() {
+      controlsGalaxy.hidden = false;
+    }
+  });
+
+  btnMorphPortrait.addEventListener("click", () => {
+    audio.playClick(600);
+    galaxy.morphToPortrait();
+  });
+
+  btnReturnGalaxy.addEventListener("click", () => {
+    audio.playClick(440);
+    galaxy.returnToGalaxy();
+  });
+
+  modeSwitcher.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      audio.playClick(560);
+      const mode = btn.dataset.mode;
+      galaxy.setPortraitStyle(mode);
+      modeSwitcher.querySelectorAll(".seg-btn").forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("seg-btn--active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+    });
+  });
+
+  btnSaveCard.addEventListener("click", () => {
+    const dataUrl = galaxy.exportPostcard();
+    if (!dataUrl) {
+      showToast("Портрет ещё собирается");
+      return;
+    }
+    const link = document.createElement("a");
+    link.download = `winter-letter-${cfg.photos[galaxy.activePhotoIndex].id}.png`;
+    link.href = dataUrl;
+    link.click();
+    showToast("Открытка сохранена");
+  });
+
+  btnShare.addEventListener("click", async () => {
+    const shareData = {
+      title: document.title,
+      text: "Открой письмо",
+      url: window.location.href
+    };
+    if (navigator.share) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch {
+        // user cancelled
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      showToast("Ссылка скопирована");
+    } catch {
+      showToast("Скопируй адрес из строки браузера");
+    }
+  });
+
+  /* ------------------------------------------------------------------------
+     Optional Editor Drawer (enabled via ?edit=1 so gift link stays pure)
+     ------------------------------------------------------------------------ */
+  const params = new URLSearchParams(window.location.search);
+  const editorDrawer = document.getElementById("editor-drawer");
+  const editorForm = document.getElementById("editor-form");
+  const edName = document.getElementById("ed-name");
+  const edPin = document.getElementById("ed-pin");
+  const edMonogram = document.getElementById("ed-monogram");
+  const edHint = document.getElementById("ed-hint");
+  const edTitle = document.getElementById("ed-title");
+  const edBody = document.getElementById("ed-body");
+  const edSignature = document.getElementById("ed-signature");
+  const edPhotoFile = document.getElementById("ed-photo-file");
+
+  function openEditor() {
+    edName.value = cfg.recipientName || "";
+    edPin.value = cfg.pin;
+    edMonogram.value = cfg.envelopeSealLetter;
+    edHint.value = cfg.pinHint;
+    edTitle.value = cfg.letterTitle;
+    edBody.value = cfg.letterParagraphs.join("\n\n");
+    edSignature.value = cfg.letterSignature;
+    editorDrawer.hidden = false;
+  }
+
+  if (params.get("edit") === "1") {
+    btnEditOpen.hidden = false;
+  }
+
+  btnEditOpen.addEventListener("click", openEditor);
+  document.getElementById("btn-edit-close").addEventListener("click", () => {
+    editorDrawer.hidden = true;
+  });
+
+  document.getElementById("btn-jump-galaxy").addEventListener("click", () => {
+    editorDrawer.hidden = true;
+    goToStage("galaxy");
+  });
+
+  edPhotoFile.addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const idx = galaxy.addCustomPhoto(reader.result, "Новое фото");
+      renderPhotoSwitcher();
+      galaxy.switchPhoto(idx);
+      showToast("Фотография добавлена в финал");
+    };
+    reader.readAsDataURL(file);
+  });
+
+  editorForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    cfg.recipientName = edName.value.trim();
+    if (/^[0-9]{4}$/.test(edPin.value.trim())) {
+      cfg.pin = edPin.value.trim();
+    }
+    cfg.envelopeSealLetter = edMonogram.value.trim() || "Н";
+    cfg.pinHint = edHint.value.trim() || cfg.pinHint;
+    cfg.letterTitle = edTitle.value.trim() || cfg.letterTitle;
+    const blocks = edBody.value
+      .split(/\n\s*\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (blocks.length) cfg.letterParagraphs = blocks;
+    cfg.letterSignature = edSignature.value.trim() || cfg.letterSignature;
+
+    hydrateCopy();
+    if (currentStage === "letter") startLetterReveal();
+    editorDrawer.hidden = true;
+    showToast("Изменения применены");
+  });
+
+  // Allow direct preview jump via ?stage=galaxy or ?stage=letter (handy for testing)
+  hydrateCopy();
+  const initialStage = params.get("stage");
+  if (initialStage && stages[initialStage]) {
+    goToStage(initialStage);
+  }
+})();
